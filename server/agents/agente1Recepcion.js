@@ -301,6 +301,16 @@ export function construirRespuestaAgente1Recepcion({
     }**${vehiculo.patente ? ` [Patente ${vehiculo.patente}]` : ''}.\n¿Qué repuesto necesitas cotizar para este vehículo?`;
   }
 
+  if (intencion === 'FOTO_SIN_REPUESTO_IDENTIFICADO') {
+    const vehTxt = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
+      .filter((x) => x && x !== 'MULTIMARCA')
+      .join(' ');
+    if (vehTxt) {
+      return `📸 Recibí tu imagen. Para buscarte la pieza exacta para tu **${vehTxt}** sin equivocarme, ¿me confirmas en un mensajito qué repuesto es el de la foto?`;
+    }
+    return `📸 Recibí tu imagen. Para ayudarte al tiro, ¿me comentas qué repuesto es el de la foto y la **patente** de tu vehículo (o marca, modelo y año)?`;
+  }
+
   if (intencion === 'SOLO_REPUESTO_SIN_VEHICULO') {
     const nomPieza = repuestoDetectado?.resumenRepuesto || 'ese repuesto';
     return `¡Buenísimo! Anotado **${nomPieza}**. 🔧\nPara verificar compatibilidad exacta, ¿me das la **patente** de tu vehículo (o marca, modelo y año)?`;

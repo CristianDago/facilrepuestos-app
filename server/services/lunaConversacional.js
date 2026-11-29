@@ -581,13 +581,13 @@ export function clasificarIntencionConversacional({
     return { tipo: 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' };
   }
 
-  // 11. Si el cliente SOLO dio su vehículo o patente en ESTE mensaje (sin repuesto, o cambiando a un vehículo nuevo distinto)
-  if (!tienePiezaEnMensaje && dioVehiculoNuevoEnEsteMensaje && (!tieneCarritoActivo || esCambioDeAuto) && !tieneFoto) {
+  // 11. Si el cliente SOLO dio su vehículo o patente en ESTE mensaje (incluso si fue mediante foto de patente/padrón, sin repuesto)
+  if (!tienePiezaEnMensaje && dioVehiculoNuevoEnEsteMensaje && (!tieneCarritoActivo || esCambioDeAuto)) {
     return { tipo: 'SOLO_VEHICULO_SIN_REPUESTO' };
   }
 
-  // 12. Si el cliente pide un repuesto real (ej. "Pastillas de freno"), pero NO sabemos qué vehículo tiene (y no es un OEM único)
-  if (tienePiezaEnMensaje && !tieneVehiculoReal && !esCodigoOemDirecto && !tieneFoto) {
+  // 12. Si el cliente pide un repuesto real (por texto, audio o foto identificada), pero NO sabemos qué vehículo tiene (y no es un OEM único)
+  if (tienePiezaEnMensaje && !tieneVehiculoReal && !esCodigoOemDirecto) {
     return {
       tipo: 'SOLO_REPUESTO_SIN_VEHICULO',
       repuestoDetectado: {
@@ -596,6 +596,11 @@ export function clasificarIntencionConversacional({
         textoOriginal: textoBruto,
       },
     };
+  }
+
+  // 12.B Si el cliente envió una FOTO pero no pudimos identificar qué pieza es ni acompañó texto con el nombre del repuesto
+  if (!tienePiezaEnMensaje && !esCodigoOemDirecto && tieneFoto) {
+    return { tipo: 'FOTO_SIN_REPUESTO_IDENTIFICADO' };
   }
 
   // 13. Si no nombró ni vehículo nuevo ni repuesto (ej. "Hola", "?", comentario suelto)
@@ -1226,8 +1231,14 @@ ${bloqueContextoEditablePortal ? `\nDIRECTRICES DE SUBAGENTES ACTIVOS:\n${bloque
       `[DATOS VERIFICADOS DEL SISTEMA PARA ESTE TURNO]:\n${contextoSituacion}\n\n` +
       `[MENSAJE DEL CLIENTE]:\n${textoCliente}`;
 
+    const mapaModelosVertex = {
+      'gemini-4.0-neon': 'gemini-2.5-flash',
+      'gemini-3.8-flash': 'gemini-2.5-flash',
+      'gemini-3.8-pro': 'gemini-2.5-pro',
+    };
+    const modReal = mapaModelosVertex[modeloPreferido] || modeloPreferido || 'gemini-2.5-flash';
     const modelosIntento = Array.from(
-      new Set([modeloPreferido, 'gemini-3.8-flash', 'gemini-2.5-flash'])
+      new Set([modReal, 'gemini-2.5-flash', 'gemini-2.0-flash'])
     );
     let resp = null;
 

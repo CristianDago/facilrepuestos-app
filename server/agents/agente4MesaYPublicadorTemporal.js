@@ -29,7 +29,20 @@ import { evaluarLogisticaYDespachoAgente3 } from './agente3LogisticaYProveedores
 import { obtenerConfiguracionAgentesIA } from './configAgentesService.js';
 
 const GCP_PROJECT = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'facilrepuestos-prod';
-const GEMINI_MODEL_DEFAULT = process.env.GEMINI_AGENT_MODEL || 'gemini-4.0-neon';
+const GEMINI_MODEL_DEFAULT = process.env.GEMINI_AGENT_MODEL || 'gemini-2.5-flash';
+
+/**
+ * Normaliza nombres internos del portal (ej. gemini-4.0-neon, gemini-3.8-flash) a IDs reales de Vertex AI.
+ */
+export function resolverModelosVertexAiValidos(modeloPreferido = '') {
+  const mapa = {
+    'gemini-4.0-neon': 'gemini-2.5-flash',
+    'gemini-3.8-flash': 'gemini-2.5-flash',
+    'gemini-3.8-pro': 'gemini-2.5-pro',
+  };
+  const limpio = mapa[modeloPreferido] || modeloPreferido || 'gemini-2.5-flash';
+  return Array.from(new Set([limpio, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+}
 
 const googleAuth = new google.auth.GoogleAuth({
   scopes: ['https://www.googleapis.com/auth/cloud-platform'],
@@ -607,7 +620,12 @@ export async function descargarMediaMetaWhatsapp({
     if (!metaResp.ok) return null;
     const metaData = await metaResp.json();
     const downloadUrl = metaData?.url;
-    const mimeType = metaData?.mime_type || 'application/octet-stream';
+    // Importante: Meta devuelve "audio/ogg; codecs=opus" para notas de voz de WhatsApp;
+    // Vertex AI exige el MIME limpio ("audio/ogg") sin parámetros "; codecs=opus".
+    const mimeType =
+      String(metaData?.mime_type || 'application/octet-stream')
+        .split(';')[0]
+        .trim() || 'application/octet-stream';
     if (!downloadUrl) return null;
 
     const binResp = await fetch(downloadUrl, {
@@ -638,10 +656,15 @@ async function resolverMediaBase64DesdeEntrada({
   dataUrlOrHttpUrl = '',
   defaultMime = 'image/jpeg',
 }) {
+  const limpiarMime = (m, def) =>
+    String(m || def)
+      .split(';')[0]
+      .trim() || def;
+
   if (base64Directo) {
     return {
       base64: String(base64Directo).replace(/^data:[^;]+;base64,/i, '').trim(),
-      mimeType: mimeTypeDirecto || defaultMime,
+      mimeType: limpiarMime(mimeTypeDirecto, defaultMime),
     };
   }
   const raw = String(dataUrlOrHttpUrl || '').trim();
@@ -650,7 +673,7 @@ async function resolverMediaBase64DesdeEntrada({
   const matchData = raw.match(/^data:([^;]+);base64,(.+)$/i);
   if (matchData) {
     return {
-      mimeType: matchData[1] || defaultMime,
+      mimeType: limpiarMime(matchData[1], defaultMime),
       base64: matchData[2].trim(),
     };
   }
@@ -790,15 +813,13 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (sin bloq
         `Analiza la respuesta del proveedor y devuelve el JSON estructurado.`,
     });
 
-    const modelosIntento = Array.from(
-      new Set([modeloPreferido, 'gemini-3.8-flash', 'gemini-2.5-flash'])
-    );
+    const modelosIntento = resolverModelosVertexAiValidos(modeloPreferido);
 
     let resp = null;
     for (const modId of modelosIntento) {
       const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/${modId}:generateContent`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
       try {
         const intento = await fetch(url, {
           method: 'POST',
@@ -811,8 +832,9 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (sin bloq
             contents: [{ role: 'user', parts: userParts }],
             generationConfig: {
               temperature: 0.1,
-              maxOutputTokens: 650,
+              maxOutputTokens: 1024,
               responseMimeType: 'application/json',
+              thinkingConfig: { thinkingBudget: 0 },
             },
           }),
           signal: controller.signal,
@@ -854,6 +876,203 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (sin bloq
     };
   } catch (err) {
     console.warn('[Agente4 Multimodal] Fallback a extractor determinístico:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Analiza con Gemini Multimodal (Vertex AI) las FOTOS y AUDIOS enviados por un CLIENTE FINAL
+ * al WhatsApp principal de Repuestín (+56 9 2110 9851):
+ *  1) Si es un AUDIO (nota de voz): lo transcribe íntegramente en español chileno (repuesto, patente, marca, modelo, año, comuna).
+ *  2) Si es una IMAGEN (foto):
+ *     - Si es foto de patente, padrón o permiso de circulación -> extrae `patenteDetectada`, `vinDetectado`, `marcaVehiculo`, `modeloVehiculo`, `anioVehiculo`, `motorVehiculo`.
+ *     - Si es foto de un repuesto, pieza rota, caja o etiqueta OEM -> identifica el nombre del repuesto (`repuestoDetectado`, ej. "PASTILLAS DE FRENO", "PARACHOQUE DELANTERO", "BASE TERMOSTATO", "OPTICO IZQUIERDO"), el código OEM (`codigoOemDetectado`) y una descripción breve (`descripcionVisual`).
+ */
+export async function analizarMultimediaClienteAgente1({
+  mensajeTexto = '',
+  audioBase64 = '',
+  audioMimeType = 'audio/ogg',
+  imagenBase64 = '',
+  imagenMimeType = 'image/jpeg',
+  vehiculoContexto = null,
+}) {
+  const mediaAudio = await resolverMediaBase64DesdeEntrada({
+    base64Directo: audioBase64,
+    mimeTypeDirecto: audioMimeType,
+    defaultMime: 'audio/ogg',
+  });
+  const mediaImagen = await resolverMediaBase64DesdeEntrada({
+    base64Directo: imagenBase64,
+    mimeTypeDirecto: imagenMimeType,
+    defaultMime: 'image/jpeg',
+  });
+
+  if (!mediaAudio?.base64 && !mediaImagen?.base64) {
+    return null;
+  }
+
+  try {
+    const client = await googleAuth.getClient();
+    const tokenRes = await client.getAccessToken();
+    const accessToken = tokenRes?.token;
+    if (!accessToken) return null;
+
+    const cfgAgentes = await obtenerConfiguracionAgentesIA().catch(() => null);
+    const modeloPreferido =
+      cfgAgentes?.agentes?.agente1_recepcion?.modelo ||
+      cfgAgentes?.modeloGlobalPreferido ||
+      GEMINI_MODEL_DEFAULT;
+    const modelosIntento = resolverModelosVertexAiValidos(modeloPreferido);
+
+    const ctxVehStr = vehiculoContexto
+      ? `${vehiculoContexto.marca || ''} ${vehiculoContexto.modelo || ''} ${vehiculoContexto.anio || ''} ${vehiculoContexto.patente || ''}`.trim()
+      : 'Aún no identificado';
+
+    const systemPrompt = `Eres el Agente 1 (Especialista en Recepción Automotriz, Visión y Audio) de facilrepuestos.cl en Chile.
+Analiza la fotografía y/o nota de voz enviada por un cliente de WhatsApp que busca repuestos automotrices.
+Vehículo actual en contexto de la conversación: ${ctxVehStr}.
+
+INSTRUCCIONES DE EXTRACCIÓN:
+1. SI HAY UN AUDIO DE VOZ:
+   - Transcribe exactamente todo lo que dice el cliente en "transcripcionAudio".
+   - Presta especial atención a nombres de repuestos (pastillas, discos, parachoque, óptico, foco, neblinero, ménsulas, bandeja, amortiguador, kit de embrague, bomba de agua, termostato, culata, motor, etc.), marcas/modelos (JAC, Chery, Changan, BYD, Great Wall, DFM, DFSK, Foton, Maxus, Hyundai, Kia, Toyota, etc.) y patentes chilenas de 6 caracteres (ej. RHYC28, FRTB68).
+2. SI HAY UNA IMAGEN / FOTOGRAFÍA:
+   - A) Si es foto de una placa patente, padrón, certificado de inscripción, permiso de circulación o VIN:
+        Extrae en "patenteDetectada" la patente chilena (6 letras/números sin guiones, ej. "RHYC28"), en "vinDetectado" el chasis/VIN de 17 caracteres si aparece, y en "marcaVehiculo", "modeloVehiculo", "anioVehiculo", "motorVehiculo" los datos del vehículo.
+   - B) Si es foto de un repuesto automotriz, pieza física, muestra, caja o etiqueta:
+        Identifica en "repuestoDetectado" el nombre estándar del repuesto en español chileno (ej. "PASTILLAS DE FRENO", "PARACHOQUE DELANTERO", "PARACHOQUE TRASERO", "OPTICO DELANTERO", "NEBLINERO", "MENSULA PARACHOQUE", "BASE TERMOSTATO", "BOMBA DE AGUA", "KIT DE EMBRAGUE", "AMORTIGUADOR", "BANDEJA", "RADIADOR", "PORTALON", etc.).
+        Si se ve algún código OEM o número de parte impreso en la pieza o caja, ponlo en "codigoOemDetectado".
+        Describe brevemente lo que se ve en "descripcionVisual".
+3. Construye en "textoSintetizadoBusqueda" una frase corta y limpia que combine lo que el cliente pidió en el audio o mostró en la foto (ej. "PASTILLAS DE FRENO BYD 2025" o "PARACHOQUE DELANTERO JAC JS2 RHYC28"), para que el buscador de catálogo lo encuentre de inmediato.
+
+Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
+{
+  "transcripcionAudio": "",
+  "repuestoDetectado": "",
+  "codigoOemDetectado": "",
+  "patenteDetectada": "",
+  "vinDetectado": "",
+  "marcaVehiculo": "",
+  "modeloVehiculo": "",
+  "anioVehiculo": "",
+  "motorVehiculo": "",
+  "descripcionVisual": "",
+  "textoSintetizadoBusqueda": ""
+}`;
+
+    const userParts = [];
+    if (mediaAudio?.base64) {
+      userParts.push({
+        inlineData: {
+          mimeType: mediaAudio.mimeType || 'audio/ogg',
+          data: mediaAudio.base64,
+        },
+      });
+    }
+    if (mediaImagen?.base64) {
+      userParts.push({
+        inlineData: {
+          mimeType: mediaImagen.mimeType || 'image/jpeg',
+          data: mediaImagen.base64,
+        },
+      });
+    }
+    userParts.push({
+      text:
+        `[Texto adjunto del cliente]: ${mensajeTexto || '(sin texto)'}\n` +
+        `Analiza el contenido multimedia del cliente y devuelve el JSON.`,
+    });
+
+    let resp = null;
+    for (const modId of modelosIntento) {
+      const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/${modId}:generateContent`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      try {
+        const intento = await fetch(url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: userParts }],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 1024,
+              responseMimeType: 'application/json',
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (intento.ok) {
+          resp = intento;
+          break;
+        }
+      } catch {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    if (!resp || !resp.ok) return null;
+    const data = await resp.json();
+    const rawText = (data?.candidates?.[0]?.content?.parts || [])
+      .filter((p) => !p.thought && p.text)
+      .map((p) => p.text)
+      .join('')
+      .trim();
+    if (!rawText) return null;
+
+    const jsonLimpio = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const parsed = JSON.parse(jsonLimpio);
+
+    const transcripcionAudio = String(parsed.transcripcionAudio || '').trim();
+    const repuestoDetectado = String(parsed.repuestoDetectado || '').trim().toUpperCase();
+    const codigoOemDetectado = String(parsed.codigoOemDetectado || '').trim().toUpperCase();
+    const patenteDetectada = String(parsed.patenteDetectada || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const vinDetectado = String(parsed.vinDetectado || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const marcaVehiculo = String(parsed.marcaVehiculo || '').trim().toUpperCase();
+    const modeloVehiculo = String(parsed.modeloVehiculo || '').trim().toUpperCase();
+    const anioVehiculo = String(parsed.anioVehiculo || '').replace(/\D/g, '').slice(0, 4);
+    const motorVehiculo = String(parsed.motorVehiculo || '').trim().toUpperCase();
+    const descripcionVisual = String(parsed.descripcionVisual || '').trim();
+
+    const partesBusqueda = [
+      transcripcionAudio,
+      repuestoDetectado,
+      codigoOemDetectado,
+      patenteDetectada.length === 6 ? patenteDetectada : '',
+      marcaVehiculo,
+      modeloVehiculo,
+      anioVehiculo,
+      motorVehiculo,
+    ].filter(Boolean);
+
+    const textoSintetizadoBusqueda =
+      String(parsed.textoSintetizadoBusqueda || '').trim() || partesBusqueda.join(' ').trim();
+
+    return {
+      transcripcionAudio,
+      repuestoDetectado,
+      codigoOemDetectado,
+      patenteDetectada: patenteDetectada.length === 6 ? patenteDetectada : '',
+      vinDetectado: vinDetectado.length === 17 ? vinDetectado : '',
+      marcaVehiculo,
+      modeloVehiculo,
+      anioVehiculo,
+      motorVehiculo,
+      descripcionVisual,
+      textoSintetizadoBusqueda,
+    };
+  } catch (err) {
+    console.warn('[Agente1 Multimodal Cliente] Aviso analizando foto/audio de cliente:', err.message);
     return null;
   }
 }

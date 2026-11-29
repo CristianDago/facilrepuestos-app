@@ -68,6 +68,7 @@ import {
   crearYPublicarProductoTemporalMesaWsp,
   descargarMediaMetaWhatsapp,
   analizarRespuestaMultimodalProveedorAgente4,
+  analizarMultimediaClienteAgente1,
   construirResumenEjecutivoSolicitudIa,
   esPreguntaDatosFacturacionProveedor,
   procesarMensajePostventaProveedorMesaWsp,
@@ -1657,7 +1658,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
   modoForzado = 'auto', // 'auto' | 'forzar_escalamiento' | 'forzar_mesa_wsp'
 }) {
   await asegurarDatosInicialesAgente();
-  const textoBruto = [textoCliente, transcripcionAudio].filter(Boolean).join(' ').trim();
+  const limpiarMarcadorAdjunto = (str = '') =>
+    String(str || '')
+      .replace(/\[Adjunto enviado por WhatsApp\]/gi, '')
+      .replace(/📷\s*\[Fotograf[ií]a enviada por WhatsApp\]/gi, '')
+      .replace(/^🎙️\s*"|"\s*$/g, '')
+      .trim();
+
+  const textoClienteLimpio = limpiarMarcadorAdjunto(textoCliente);
+  const transcripcionLimpia = limpiarMarcadorAdjunto(transcripcionAudio);
+  const textoBruto =
+    textoClienteLimpio && transcripcionLimpia && textoClienteLimpio !== transcripcionLimpia
+      ? `${textoClienteLimpio} ${transcripcionLimpia}`.trim()
+      : textoClienteLimpio || transcripcionLimpia;
   const textoCombinado = normalizarTextoAutomotriz(textoBruto);
 
   // ─── PASO 0.A: REVISAR SI PROVEEDORES YA RESPONDIERON EN VIVO ──────────────
@@ -2258,6 +2271,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
         intencion: 'SOLO_REPUESTO_SIN_VEHICULO',
         vehiculo,
         repuestoDetectado: repuestoPendienteNuevo,
+        carritoCotizado: carritoActual,
+        textoCliente: textoBruto,
+      });
+    } else if (clasificacion.tipo === 'FOTO_SIN_REPUESTO_IDENTIFICADO') {
+      accionTomadaConv = 'foto_recibida_esperando_confirmacion_pieza';
+      hechoBase = construirRespuestaAgente1Recepcion({
+        intencion: 'FOTO_SIN_REPUESTO_IDENTIFICADO',
+        vehiculo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
       });
@@ -3180,7 +3201,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
 // Corte para limpiar todos los históricos y pruebas previas a esta actualización
 const CORTE_LIMPIEZA_HISTORICOS_MS = Date.parse('2026-11-17T02:45:00.000Z');
-const VENTANA_ACTIVA_24H_MS = 24 * 60 * 60 * 1000;
+const VENTANA_ACTIVA_24H_MS = 7 * 24 * 60 * 60 * 1000;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/agente-omnicanal/sesiones
@@ -4090,13 +4111,15 @@ export async function manejarWebhookPostMeta(req, res) {
     // guardamos su `mediaId` al instante y las descargamos en paralelo desde Meta Cloud API
     // para que todas las fotos queden visibles en miniatura dentro de sus burbujas del chat.
     const mediaIdEntrante = String(
-      msg.image?.id || msg.audio?.id || msg.document?.id || ''
+      msg.image?.id || msg.audio?.id || msg.voice?.id || msg.document?.id || ''
     ).trim();
     const tipoMediaEntrante =
       msg.type === 'image' ||
       (msg.type === 'document' && /^image\//i.test(String(msg.document?.mime_type || '')))
         ? 'imagen'
-        : msg.type === 'audio'
+        : msg.type === 'audio' ||
+          msg.type === 'voice' ||
+          (msg.type === 'document' && /^audio\//i.test(String(msg.document?.mime_type || '')))
         ? 'audio'
         : '';
 
@@ -4134,7 +4157,7 @@ export async function manejarWebhookPostMeta(req, res) {
         ''
     ).trim();
 
-    if (!textoEntrante && msg.type !== 'image' && msg.type !== 'audio') {
+    if (!textoEntrante && !tipoMediaEntrante && msg.type !== 'image' && msg.type !== 'audio') {
       return res.status(200).json({ received: true, unsupportedType: msg.type });
     }
 
@@ -4599,6 +4622,8 @@ export async function manejarWebhookPostMeta(req, res) {
     let fotoUrlCliente = '';
     let transcripcionAudioCliente = '';
     let lecturaImagenIaCliente = '';
+    let textoSintetizadoIaCliente = '';
+    let patenteExtraidaIaCliente = '';
     let tipoAdjuntoCliente = tipoMediaEntrante;
 
     if (mediaIdEntrante && tipoMediaEntrante) {
@@ -4611,6 +4636,18 @@ export async function manejarWebhookPostMeta(req, res) {
         });
         if (imgDesc?.dataUri) {
           fotoUrlCliente = imgDesc.dataUri;
+          const analisisImgCli = await analizarMultimediaClienteAgente1({
+            mensajeTexto: textoEntrante || '',
+            imagenBase64: imgDesc.base64,
+            imagenMimeType: imgDesc.mimeType || 'image/jpeg',
+            vehiculoContexto: sesion?.vehiculoContexto || null,
+          }).catch(() => null);
+          if (analisisImgCli) {
+            lecturaImagenIaCliente =
+              analisisImgCli.descripcionVisual || analisisImgCli.repuestoDetectado || '';
+            textoSintetizadoIaCliente = analisisImgCli.textoSintetizadoBusqueda || '';
+            patenteExtraidaIaCliente = analisisImgCli.patenteDetectada || '';
+          }
         }
       } else if (tipoMediaEntrante === 'audio') {
         const audDesc = await descargarMediaMetaWhatsapp({
@@ -4619,18 +4656,17 @@ export async function manejarWebhookPostMeta(req, res) {
           graphVersion: cfgMetaCli.graphVersion,
         });
         if (audDesc?.base64) {
-          const analisisAud = await analizarRespuestaMultimodalProveedorAgente4({
+          const analisisAudCli = await analizarMultimediaClienteAgente1({
             mensajeTexto: textoEntrante || '',
             audioBase64: audDesc.base64,
             audioMimeType: audDesc.mimeType || 'audio/ogg',
-            repuestoBuscado: sesion?.vehiculoContexto?.marca || 'Repuesto Automotriz',
-            vehiculoStr: sesion?.vehiculoContexto
-              ? `${sesion.vehiculoContexto.marca} ${sesion.vehiculoContexto.modelo || ''}`
-              : '',
-            proveedorNombre: perfilNombre,
+            vehiculoContexto: sesion?.vehiculoContexto || null,
           }).catch(() => null);
-          if (analisisAud?.transcripcionAudio) {
-            transcripcionAudioCliente = analisisAud.transcripcionAudio;
+          if (analisisAudCli?.transcripcionAudio) {
+            transcripcionAudioCliente = analisisAudCli.transcripcionAudio;
+            textoSintetizadoIaCliente =
+              analisisAudCli.textoSintetizadoBusqueda || analisisAudCli.transcripcionAudio;
+            patenteExtraidaIaCliente = analisisAudCli.patenteDetectada || '';
           }
         }
       }
@@ -4639,7 +4675,9 @@ export async function manejarWebhookPostMeta(req, res) {
     const textoEtiquetaAdjunto =
       textoEntrante ||
       (fotoUrlCliente
-        ? ''
+        ? lecturaImagenIaCliente
+          ? `📷 ${lecturaImagenIaCliente}`
+          : ''
         : transcripcionAudioCliente
         ? `🎙️ "${transcripcionAudioCliente}"`
         : '[Adjunto enviado por WhatsApp]');
@@ -4650,6 +4688,8 @@ export async function manejarWebhookPostMeta(req, res) {
       texto: textoEtiquetaAdjunto,
       transcripcionAudio: transcripcionAudioCliente,
       lecturaImagenIa: lecturaImagenIaCliente,
+      textoSintetizadoIa: textoSintetizadoIaCliente,
+      patenteExtraidaIa: patenteExtraidaIaCliente,
       fotoUrl: fotoUrlCliente,
       tipoAdjunto: tipoAdjuntoCliente || (msg.type !== 'text' ? msg.type : ''),
       mediaIdMeta: mediaIdEntrante,
@@ -4730,8 +4770,11 @@ export async function manejarWebhookPostMeta(req, res) {
     const mensajesRafaga = buffer.mensajesAcumulados || [msgCliente];
     const textoUnificado = mensajesRafaga
       .map((m) => {
-        const txt = String(m.texto || '').trim();
-        if (txt === '[Adjunto enviado por WhatsApp]' || txt === '📷 [Fotografía enviada por WhatsApp]') {
+        const txt = String(m.texto || '')
+          .replace(/^📷\s*/i, '')
+          .replace(/^🎙️\s*"|"\s*$/g, '')
+          .trim();
+        if (txt === '[Adjunto enviado por WhatsApp]' || txt === '[Fotografía enviada por WhatsApp]') {
           return '';
         }
         return txt;
@@ -4741,8 +4784,12 @@ export async function manejarWebhookPostMeta(req, res) {
 
     const fotosRafaga = mensajesRafaga.map((m) => m.fotoUrl).filter(Boolean);
     const audiosRafaga = mensajesRafaga.map((m) => m.transcripcionAudio).filter(Boolean);
+    const sintetizadosIaRafaga = mensajesRafaga.map((m) => m.textoSintetizadoIa).filter(Boolean);
+    const patentesIaRafaga = mensajesRafaga.map((m) => m.patenteExtraidaIa).filter(Boolean);
     const ultimaFotoRafaga = fotosRafaga[fotosRafaga.length - 1] || '';
     const transcripcionUnificada = audiosRafaga.join(' · ');
+    const textoIaCombinado = sintetizadosIaRafaga.join(' ');
+    const patenteDetectadaEnFotoOAudio = patentesIaRafaga[patentesIaRafaga.length - 1] || '';
 
     // Re-leer la sesión fresca de Firestore para incluir todas las burbujas guardadas durante la ráfaga
     const snapFresco = await docRef.get();
@@ -4750,12 +4797,48 @@ export async function manejarWebhookPostMeta(req, res) {
       ? { id: snapFresco.id, ...snapFresco.data() }
       : { ...sesion, mensajes: mensajesConEntrante };
 
-    const resultadoCascada = await ejecutarCascadaAgenteOmnicanal({
-      sesion: sesionFresca,
-      textoCliente: textoUnificado || transcripcionUnificada || msgCliente.texto,
-      transcripcionAudio: transcripcionUnificada,
-      fotoUrl: ultimaFotoRafaga,
-    });
+    const textoClienteFinalCascada = [textoUnificado, textoIaCombinado]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    const soloEnvioAudioSinTranscripcion =
+      !textoClienteFinalCascada &&
+      !transcripcionUnificada &&
+      !ultimaFotoRafaga &&
+      mensajesRafaga.some((m) => m.tipoAdjunto === 'audio');
+
+    const resultadoCascada = soloEnvioAudioSinTranscripcion
+      ? {
+          vehiculoDetectado: sesionFresca.vehiculoContexto || null,
+          carritoCotizado: sesionFresca.carritoCotizado || [],
+          comunaCliente: sesionFresca.comunaCliente || null,
+          modalidadEntrega: sesionFresca.modalidadEntrega || null,
+          pedidoActivo: sesionFresca.pedidoActivo || null,
+          flujoCompra: sesionFresca.flujoCompra || null,
+          repuestoPendienteContexto: sesionFresca.repuestoPendienteContexto || null,
+          confirmacionMesaWspPendiente: sesionFresca.confirmacionMesaWspPendiente || null,
+          escalamientosAbiertos: sesionFresca.escalamientosAbiertos || [],
+          solicitudesWspAbiertas: sesionFresca.solicitudesWspAbiertas || [],
+          respuestaTexto:
+            '🎙️ Recibí tu audio, pero no se alcanzó a escuchar con claridad. ¿Me puedes escribir en un mensajito qué repuesto buscas y para qué vehículo (o enviarme el audio nuevamente)?',
+          trazaCascada: {
+            accionTomada: 'audio_no_audible_solicitar_texto',
+            intencionConversacional: 'AUDIO_SIN_TRANSCRIPCION',
+            vehiculoDetectado: sesionFresca.vehiculoContexto || null,
+            reglasConocimientoAplicadas: [],
+            candidatosInventario: [],
+            escalamientoCreado: null,
+            solicitudWspCreada: null,
+          },
+        }
+      : await ejecutarCascadaAgenteOmnicanal({
+          sesion: sesionFresca,
+          textoCliente: textoClienteFinalCascada || transcripcionUnificada,
+          transcripcionAudio: transcripcionUnificada,
+          fotoUrl: ultimaFotoRafaga,
+          patenteForzada: patenteDetectadaEnFotoOAudio,
+        });
 
     const msgAgente = {
       id: `msg-ia-${Date.now() + 1}`,

@@ -606,10 +606,10 @@ export function extraerCompatibilidadesVehiculoDeItem(item = {}) {
     infoRango.aniosIndividuales.forEach((y) => aniosIndividualesSet.add(y));
     if (infoRango.etiquetaRango) rangosTextoSet.add(infoRango.etiquetaRango);
 
-    const etiquetaModelo = `${entry.marca} ${entry.modelo}`;
+    const etiquetaModelo = entry.modelo;
     const etiquetaCompleta = infoRango.etiquetaRango
-      ? `${etiquetaModelo} (${infoRango.etiquetaRango})`
-      : etiquetaModelo;
+      ? `${entry.marca} ${entry.modelo} (${infoRango.etiquetaRango})`
+      : `${entry.marca} ${entry.modelo}`;
 
     modelosJerarquicos.push({
       marca: entry.marca,
@@ -621,21 +621,15 @@ export function extraerCompatibilidadesVehiculoDeItem(item = {}) {
       etiquetaCompleta,
     });
 
-    if (infoRango.etiquetaRango) {
-      rutasJerarquicasBrand.push([entry.marca, etiquetaModelo, etiquetaCompleta]);
-    } else {
-      rutasJerarquicasBrand.push([entry.marca, etiquetaModelo]);
-    }
+    // En `product_brand` usamos estrictamente 2 niveles: [Marca, Modelo limpio sin repetir la marca]
+    // (ej. ['KIA', 'RIO'], ['JAC', 'S3']), ya que el 3er nivel del buscador es el atributo global `pa_anio`.
+    rutasJerarquicasBrand.push([entry.marca, entry.modelo]);
   }
 
-  // Si una marca no tenía modelo específico pero sí está en `marcas`, agregar ruta de Nivel 1 (o con rango general)
+  // Si una marca no tenía modelo específico pero sí está en `marcas`, agregar ruta de Nivel 1
   for (const m of marcas) {
     if (!marcasConModelo.has(m)) {
-      if (rangoGlobal.etiquetaRango) {
-        rutasJerarquicasBrand.push([m, `${m} (${rangoGlobal.etiquetaRango})`]);
-      } else {
-        rutasJerarquicasBrand.push([m]);
-      }
+      rutasJerarquicasBrand.push([m]);
     }
   }
 

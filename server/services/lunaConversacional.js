@@ -39,7 +39,7 @@ const googleAuth = new google.auth.GoogleAuth({
 // Diccionario de sustantivos reales de repuestos automotrices para distinguir si el cliente
 // ya nombró una pieza real o si solo está saludando / conversando.
 export const PALABRAS_CLAVE_PIEZAS_REALES = new Set([
-  'PASTILLA', 'PASTILLAS', 'FRENO', 'FRENOS', 'DISCO', 'DISCOS', 'BALATA', 'BALATAS', 'CALIPER', 'TAMBOR', 'BOMBIN', 'PIOLA',
+  'PASTILLA', 'PASTILLAS', 'FRENO', 'FRENOS', 'DISCO', 'DISCOS', 'BALATA', 'BALATAS', 'CALIPER', 'TAMBOR', 'BOMBIN', 'PIOLA', 'PIOLAS', 'SELECTORA', 'REVERSA',
   'EMBRAGUE', 'KIT', 'PRENSA', 'VOLANTE', 'BIMASA', 'MONOMASA', 'RODAMIENTO', 'EMPUJE', 'HORQUILLA', 'ESCLAVO',
   'AMORTIGUADOR', 'AMORTIGUADORES', 'BANDEJA', 'BANDEJAS', 'ROTULA', 'ROTULAS', 'BIELETA', 'BIELETAS', 'CAZOLETA', 'CAZOLETAS',
   'ESPIRAL', 'ESPIRALES', 'CREMALLERA', 'TERMINAL', 'TERMINALES', 'AXIAL', 'AXIALES', 'MAZA', 'MAZAS', 'MASA', 'MASAS', 'BUJE', 'BUJES', 'BARRA',
@@ -106,6 +106,53 @@ export function esCambioDeVehiculoRespectoASesion(vehiculoNuevo = null, vehiculo
   }
 
   return false;
+}
+
+/**
+ * Detecta si el cliente está cambiando o consultando por un AÑO distinto para su vehículo
+ * (ej. tenía 2015 en sesión y escribe "2017", "es 2017", "sirve el del 2015 para el 2017?").
+ */
+export function detectarCambioOConsultaAnioVehiculo(
+  textoBruto = '',
+  vehiculoMensajeActual = null,
+  vehiculoContextoSesion = null,
+  sesion = null
+) {
+  const aniosEnTexto = Array.from(
+    new Set((String(textoBruto || '').match(/\b(199\d|20[0-2]\d)\b/g) || []).map((a) => Number(a)))
+  );
+  const carrito = Array.isArray(sesion?.carritoCotizado) ? sesion.carritoCotizado : [];
+  const ultItem = carrito.length > 0 ? carrito[carrito.length - 1] : null;
+  const anioSesion =
+    Number(ultItem?.anioVehiculoCotizado || vehiculoContextoSesion?.anio || 0) || null;
+  const anioNuevo =
+    Number(vehiculoMensajeActual?.anio || 0) ||
+    (aniosEnTexto.length === 1 ? aniosEnTexto[0] : null);
+
+  if (aniosEnTexto.length >= 2) {
+    return {
+      preguntaCompatibilidadEntreAnios: true,
+      aniosConsultados: aniosEnTexto,
+      anioObjetivo: aniosEnTexto[aniosEnTexto.length - 1],
+      anioPrevio: aniosEnTexto[0],
+    };
+  }
+
+  if (anioNuevo && anioSesion && anioNuevo !== anioSesion) {
+    return {
+      preguntaCompatibilidadEntreAnios: true,
+      aniosConsultados: [anioSesion, anioNuevo],
+      anioObjetivo: anioNuevo,
+      anioPrevio: anioSesion,
+    };
+  }
+
+  return {
+    preguntaCompatibilidadEntreAnios: false,
+    aniosConsultados: aniosEnTexto,
+    anioObjetivo: anioNuevo || anioSesion || null,
+    anioPrevio: anioSesion,
+  };
 }
 
 /**
@@ -549,7 +596,7 @@ export function clasificarIntencionConversacional({
     return { tipo: 'CONSULTA_RETIRO_DESPACHO' };
   }
 
-  // 8. Preguntas de horario, sucursal o garantías (sin pedir repuesto nuevo)
+  // 8. Preguntas de horario, sucursal / tienda física o garantías (sin pedir repuesto nuevo)
   if (!tienePiezaEnMensaje && !tieneFoto) {
     if (/\b(GARANTIA|GARANTIAS|DEVOLUCION|DEVOLUCIONES|CAMBIO|CAMBIOS)\b/.test(limpio)) {
       return { tipo: 'CONSULTA_GARANTIAS' };
@@ -562,7 +609,7 @@ export function clasificarIntencionConversacional({
       return { tipo: 'CONSULTA_HORARIO' };
     }
     if (
-      /\b(DONDE\s+ESTAN|DONDE\s+QUEDA|UBICACION|UBICADOS|SUCURSAL|SUCURSALES|UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|TIENDA\s+FISICA|COMO\s+LLEGO|LA\s+FLORIDA|ENRIQUE\s+OLIVARES)\b/.test(
+      /\b(DONDE\s+ESTAN|DONDE\s+QUEDA|DONDE\s+PUEDO\s+IR|IR\s+A\s+COMPRAR|COMPRAR\s+(?:DE\s+)?(?:MANERA|FORMA)\s+FISICA|COMPRAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|COMPRAR\s+PRESENCIAL|MANERA\s+FISICA|TIENDA\s+FISICA|UBICACION|UBICADOS|SUCURSAL|SUCURSALES|UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|COMO\s+LLEGO|LA\s+FLORIDA|ENRIQUE\s+OLIVARES)\b/.test(
         limpio
       )
     ) {
@@ -570,14 +617,31 @@ export function clasificarIntencionConversacional({
     }
   }
 
+  const infoCambioAnio = detectarCambioOConsultaAnioVehiculo(
+    textoBruto,
+    vehiculoMensajeActual,
+    vehiculoContextoSesion,
+    sesion
+  );
+  if (
+    tieneCarritoActivo &&
+    infoCambioAnio.preguntaCompatibilidadEntreAnios &&
+    (!tienePiezaEnMensaje || infoCambioAnio.aniosConsultados.length >= 2)
+  ) {
+    return {
+      tipo: 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO',
+      consultaCambioAnio: infoCambioAnio,
+    };
+  }
+
   const esPreguntaSobreItemCotizado =
     tieneCarritoActivo &&
     !tienePiezaEnMensaje &&
-    (/\b(ES\s+EL\s+PAR|VIENE\s+EL\s+PAR|POR\s+PAR|COMPLETO|COMPLETA|VIENE\s+CON|TRAE|INCLUYE|QUE\s+MARCA|DE\s+QUE\s+ORIGEN|ES\s+ORIGINAL|ES\s+ALTERNATIVO|SIRVE\s+PARA|LE\s+HACE|CALZA|CUANTAS?\s+UNIDADES|PRECIO\s+POR\s+UNIDAD|PRECIO\s+POR\s+PAR)\b/.test(
+    (/\b(ES\s+EL\s+PAR|VIENE\s+EL\s+PAR|POR\s+PAR|COMPLETO|COMPLETA|VIENE\s+CON|TRAE|INCLUYE|QUE\s+MARCA|DE\s+QUE\s+ORIGEN|ES\s+ORIGINAL|ES\s+ALTERNATIVO|SIRVE\s+PARA|LE\s+HACE|CALZA|COMPATIBLE|CUANTAS?\s+UNIDADES|PRECIO\s+POR\s+UNIDAD|PRECIO\s+POR\s+PAR)\b/.test(
       limpio
     ) ||
       (limpio.includes('?') &&
-        !/\b(SUCURSAL|DIRECCION|UBICADOS|HORARIO|ABREN|CIERRAN|GARANTIA|DESPACHO|DESPACHAN|ENVIO|ENVIAN|RETIRO|RETIRAR)\b/.test(
+        !/\b(SUCURSAL|TIENDA|FISICA|DIRECCION|UBICADOS|HORARIO|ABREN|CIERRAN|GARANTIA|DESPACHO|DESPACHAN|ENVIO|ENVIAN|RETIRO|RETIRAR)\b/.test(
           limpio
         )));
 
@@ -1145,11 +1209,15 @@ export function requiereRedaccionConGemini({
   tieneNotaTecnica = false,
 }) {
   if (forzarGemini || tieneNotaTecnica) return true;
-  if (intencion === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO') return true;
 
   const intencionesCeroTokens = new Set([
     'CANCELAR_PEDIDO',
     'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
+    'PREGUNTA_SOBRE_PRODUCTO_COTIZADO',
+    'CONSULTA_SUCURSAL',
+    'CONSULTA_HORARIO',
+    'CONSULTA_GARANTIAS',
+    'CONSULTA_RETIRO_DESPACHO',
     'SOLO_VEHICULO_SIN_REPUESTO',
     'SOLO_REPUESTO_SIN_VEHICULO',
     'PIDIO_ENVIO_SIN_COMUNA',

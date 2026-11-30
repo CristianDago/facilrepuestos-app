@@ -27,9 +27,13 @@ export function fusionarPedidoAdicionalEnCarrito({
   const nuevos = Array.isArray(nuevosCandidatos) ? nuevosCandidatos : [];
 
   const mencionaAdicionalExplicito = REGEX_INTENCION_ADICIONAL.test(String(textoCliente || ''));
+  const esCorreccionOReemplazoExplicito =
+    /\b(es\s+solo|solo\s+la|solo\s+el|unicamente|solamente|no\s+el\s+set|no\s+es\s+ese)\b/i.test(
+      String(textoCliente || '')
+    );
   const teniaCarritoPrevio = prev.length > 0;
 
-  if (!teniaCarritoPrevio || nuevos.length === 0) {
+  if (!teniaCarritoPrevio || nuevos.length === 0 || esCorreccionOReemplazoExplicito) {
     return {
       esPedidoAdicional: false,
       carritoConsolidado: nuevos.length > 0 ? nuevos.map((c) => ({ ...c, cantidad: c.cantidad || 1 })) : prev,
@@ -38,13 +42,14 @@ export function fusionarPedidoAdicionalEnCarrito({
     };
   }
 
-  // Extraer la palabra clave principal de la pieza para distinguir si pide OTRA pieza distinta
-  // vs si está corrigiendo el modelo/año para la MISMA pieza (ej. otra Tapa de Termostato)
+  // Extraer la palabra clave principal de la pieza desde el nombre oficial del producto
+  // para distinguir si pide OTRA pieza distinta vs si está corrigiendo el modelo/año/variante de la MISMA pieza (ej. SET PIOLA vs PIOLA)
   const extraerFamiliaPieza = (item = {}) => {
-    const base = String(item.subConsultaResumen || item.nombre || '')
+    const base = String(item.nombre || item.subConsultaResumen || '')
       .toUpperCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
+      .replace(/^(?:SET|JUEGO|KIT|PAR)\s+(?:DE\s+)?/i, '')
       .split(/\s+PARA\s+/i)[0]
       .trim();
     return base.split(/\s+/).slice(0, 2).join(' ');

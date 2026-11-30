@@ -745,6 +745,9 @@ const MODELOS_A_MARCA = {
   C10: 'GREAT WALL',
   C20: 'GREAT WALL',
   C30: 'GREAT WALL',
+  'WINGLE 5': 'GREAT WALL',
+  'WINGLE 6': 'GREAT WALL',
+  'WINGLE 7': 'GREAT WALL',
   WINGLE: 'GREAT WALL',
   POER: 'GREAT WALL',
   H3: 'GREAT WALL',
@@ -903,6 +906,8 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\b(CHERRY|CHERI)\b/gi, 'CHERY'],
     [/\b(SANYON|SAN\s+YONG|SSANG\s+YONG)\b/gi, 'SSANGYONG'],
     [/\b(GREATWALL|GRET\s+WALL|G\.?\s*WALL)\b/gi, 'GREAT WALL'],
+    [/\bGREAT\s+WALL\s+([567])\b/gi, 'GREAT WALL WINGLE $1'],
+    [/\bMARCHA\s+ATR[AÁ]S\b/gi, 'REVERSA'],
     [/\bVOLEX\b/gi, 'VOLEEX'],
     [/\bALVIN\b/gi, 'ALSVIN'],
     [/\b(ARIZZO|ARISO)\b/gi, 'ARRIZO'],
@@ -1100,7 +1105,13 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
   // Si el mensaje trae un vehículo nuevo distinto al anterior, actualizar; si no, heredar del contexto
   const cambioDeVehiculo = Boolean(marca && vehiculoActual?.marca && marca !== vehiculoActual.marca);
 
-  if (marca || modelo || patenteDetectada || vinDetectado) {
+  if (
+    marca ||
+    modelo ||
+    patenteDetectada ||
+    vinDetectado ||
+    (vehiculoActual && (anio || motor))
+  ) {
     return {
       patente: patenteDetectada || (cambioDeVehiculo ? '' : vehiculoActual?.patente || ''),
       marca: marca || vehiculoActual?.marca || 'MULTIMARCA',
@@ -1225,9 +1236,9 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
 function extraerMultiplesRepuestos(texto = '', vehiculo = null) {
   const textoNorm = normalizarTextoAutomotriz(texto);
 
-  // Separar por saltos de línea, viñetas, comas o conjunción " y " / " + " cuando separan piezas distintas
+  // Separar por saltos de línea, viñetas, comas o conjunción " y " / " + " cuando separan piezas distintas (sin partir guiones internos de SKUs como FRP-SOL-PIO-REV-001)
   const fragmentosBrutos = textoNorm
-    .split(/(?:\r?\n|[,;•*-]+|\s+\+\s+|\s+y\s+(?=(?:\d+\s+|par\s+de\s+)?(?:juego|kit|filtro|pastilla|disco|bujia|bobina|amortiguador|bandeja|correa|bomba|termostato|empaquetadura|homocinetica|cinta|optico|parachoque|espejo|radiador|sensor|soporte|maza|rodamiento|bieleta|terminal|axial|cremallera|piola|embrague|foco|neblinero|cazoleta|reten|mensula|capot|tapabarro|mascara|manilla|portalon|condensador|electroventilador|culata|valvula|piston|anillo|alternador|tambor|caliper|balata)\b))/i)
+    .split(/(?:\r?\n|(?:[,;•*]+|(?:^|\s+)-\s+)|\s+\+\s+|\s+y\s+(?=(?:\d+\s+|par\s+de\s+)?(?:juego|kit|filtro|pastilla|disco|bujia|bobina|amortiguador|bandeja|correa|bomba|termostato|empaquetadura|homocinetica|cinta|optico|parachoque|espejo|radiador|sensor|soporte|maza|rodamiento|bieleta|terminal|axial|cremallera|piola|embrague|foco|neblinero|cazoleta|reten|mensula|capot|tapabarro|mascara|manilla|portalon|condensador|electroventilador|culata|valvula|piston|anillo|alternador|tambor|caliper|balata)\b))/i)
     .map((s) => s.trim())
     .filter((s) => s.length >= 3);
 
@@ -1343,7 +1354,18 @@ function detectarComunaOModalidadEntrega(texto = '') {
  * Detecta si el cliente escribió la palabra clave `COMPRAR` o solicita confirmar la compra.
  */
 function esIntencionComprar(texto = '') {
-  const limpio = String(texto || '').trim().toUpperCase();
+  const limpio = String(texto || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (
+    /\b(TIENDA\s+FISICA|MANERA\s+FISICA|FORMA\s+FISICA|PRESENCIAL|DONDE\s+PUEDO\s+IR|DONDE\s+ESTAN|DONDE\s+QUEDA|SUCURSAL)\b/.test(
+      limpio
+    )
+  ) {
+    return false;
+  }
   return (
     limpio === 'COMPRAR' ||
     /\b(QUIERO\s+COMPRAR|COMPRAR\s+TODO|COMPRAR\s+LO\s+QUE\s+HAY|CONFIRMAR\s+COMPRA|CONFIRMAR\s+PEDIDO|LO\s+COMPRO|LO\s+LLEVO|ME\s+LLEVO|ARMAME\s+EL\s+CARRO|GENERA\s+EL\s+CARRO|GENERA\s+EL\s+LINK|ENVIAME\s+EL\s+LINK|MANDAME\s+EL\s+LINK)\b/.test(
@@ -2159,6 +2181,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         textoCliente: textoBruto,
         carritoCotizado: carritoActual,
         vehiculo,
+        consultaCambioAnio: clasificacion.consultaCambioAnio || null,
       });
     } else if (clasificacion.tipo === 'PIDIO_ENVIO_SIN_COMUNA') {
       accionTomadaConv = 'solicitud_comuna_para_envio';
@@ -2265,10 +2288,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
           : `${prom.resumenReglasCliente}`;
     } else if (clasificacion.tipo === 'CONSULTA_SUCURSAL') {
       accionTomadaConv = 'consulta_sucursal';
+      const promSuc = calcularPromesaRetiroYDespacho({
+        itemsCarrito: carritoActual,
+      });
+      const ultItemSuc = carritoActual[carritoActual.length - 1];
+      const nomItemSuc = ultItemSuc
+        ? formatearNombreProductoParaVehiculoCliente(ultItemSuc.nombre)
+        : '';
       hechoBase =
         carritoActual.length > 0
-          ? `Sí, nuestra única sucursal física está en **Enrique Olivares 224, La Florida, Santiago**. Si te queda lejos, también hacemos despacho rápido a todo Santiago y regiones.\n¿Prefieres retirar en La Florida o que te calculemos el envío a tu comuna?`
-          : `Sí, nuestra única sucursal física está en **Enrique Olivares 224, La Florida, Santiago** (y además despachamos a todo Santiago y regiones).`;
+          ? `📍 Puedes venir a nuestra sucursal en **Enrique Olivares 224, La Florida, Santiago** (Lunes a Jueves 9:30 a 18:00, Viernes 9:30 a 17:00 y Sábado 9:30 a 14:00).\n` +
+            `• **Para retirar o comprar tu ${nomItemSuc || 'repuesto'} (\`${ultItemSuc?.skuPublicoFrp || ''}\`):** ${promSuc.textoRetiroCarrito}.\n` +
+            `👉 Si quieres dejarlo reservado antes de ir (seleccionando **Retiro en tienda** sin costo de envío), cómpralo directo aquí: ${ultItemSuc?.urlProductoWoo || 'https://facilrepuestos.cl'} o indícame si prefieres que te armemos el pedido por este WhatsApp.`
+          : `📍 Nuestra sucursal física está en **Enrique Olivares 224, La Florida, Santiago** (Lunes a Jueves 9:30 a 18:00, Viernes 9:30 a 17:00 y Sábado 9:30 a 14:00), y además despachamos a todo Santiago y regiones.`;
     } else if (clasificacion.tipo === 'SOLO_VEHICULO_SIN_REPUESTO') {
       accionTomadaConv = 'vehiculo_identificado_esperando_repuesto';
       hechoBase = construirRespuestaAgente1Recepcion({
@@ -2462,8 +2494,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
       'BALATA',
       'MANILLA',
       'PORTALON',
+      'PIOLA',
+      'INYECTOR',
     ];
+    const skuBuscadoExplicito =
+      sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
     const piezasClaveEnSub = sub.tokensRepuesto.filter((t) => PIEZAS_CLAVE_NOMBRE.includes(t));
+    const pideReversa = sub.tokensRepuesto.includes('REVERSA');
     const pideIzquierdo = sub.tokensRepuesto.includes('IZQUIERDO') || sub.tokensRepuesto.includes('LH');
     const pideDerecho = sub.tokensRepuesto.includes('DERECHO') || sub.tokensRepuesto.includes('RH');
     const pideDelantero = sub.tokensRepuesto.includes('DELANTERO') || sub.tokensRepuesto.includes('DELANTERA');
@@ -2497,8 +2534,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
           .toUpperCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '');
+        const skuItemUpper = String(item.skuPublicoFrp || '').toUpperCase();
 
-        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA),
+        // Si el cliente pegó o consultó por un SKU explícito (ej. FRP-SOL-PIO-REV-001), devolver exactamente ese SKU
+        if (skuBuscadoExplicito) {
+          if (skuItemUpper === skuBuscadoExplicito) {
+            return { item, scoreRepuesto: 60, scoreVehiculo: 20, scoreTotal: 80 };
+          }
+          return { item, scoreRepuesto: -50, scoreVehiculo: 0, scoreTotal: -50 };
+        }
+
+        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA),
         // exigir que el nombre del producto corresponda a esa pieza y no solo a su categoría.
         if (piezasClaveEnSub.length > 0) {
           const coincidePiezaEnNombre = piezasClaveEnSub.some((pieza) =>
@@ -2506,6 +2552,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
           );
           if (!coincidePiezaEnNombre) {
             return { item, scoreRepuesto: -20, scoreVehiculo: 0, scoreTotal: -20 };
+          }
+          if (pideReversa) {
+            if (nombreItemNorm.includes('REVERSA')) {
+              scoreRepuesto += 8;
+            } else {
+              scoreRepuesto -= 6;
+            }
           }
           // Evitar que al pedir "PARACHOQUE" devuelva un "CROMADO PARACHOQUE" o "MARCO BISEL NEBLINERO"
           if (
@@ -2724,6 +2777,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
           urlProductoWoo,
           urlAgregarAlCarroWoo,
           imagenUrl: imagenUrlCand,
+          anioDesde: Number(item.anioDesde || 0) || null,
+          anioHasta: Number(item.anioHasta || 0) || null,
+          anioVehiculoCotizado: Number(vehiculo?.anio || 0) || null,
           subConsultaResumen: sub.resumenRepuesto,
         });
       }

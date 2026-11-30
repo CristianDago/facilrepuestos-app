@@ -105,6 +105,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   textoCliente = '',
   carritoCotizado = [],
   vehiculo = null,
+  consultaCambioAnio = null,
 }) {
   const limpio = String(textoCliente || '')
     .toLowerCase()
@@ -134,6 +135,35 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   const nombreFull = String(item.nombre || '').toUpperCase();
   const nombreCorto = formatearNombreProductoParaVehiculoCliente(item.nombre);
   const precioIva = Number(item.precioVentaConIva || 0).toLocaleString('es-CL');
+
+  // 0.B ¿El cliente cambió el año del auto (ej. de 2015 a 2017) o pregunta si el del 2015 es compatible con el 2017?
+  const aniosMsg = Array.from(
+    new Set((limpio.match(/\b(199\d|20[0-2]\d)\b/g) || []).map((a) => Number(a)))
+  );
+  if (consultaCambioAnio?.preguntaCompatibilidadEntreAnios || aniosMsg.length >= 2) {
+    const anioNuevo =
+      consultaCambioAnio?.anioObjetivo || aniosMsg[aniosMsg.length - 1] || vehiculo?.anio;
+    const anioPrev =
+      consultaCambioAnio?.anioPrevio || (aniosMsg.length >= 2 ? aniosMsg[0] : null);
+    const vehBase = [vehiculo?.marca, vehiculo?.modelo].filter(Boolean).join(' ') || 'tu vehículo';
+
+    const desde = Number(item.anioDesde || 0) || null;
+    const hasta = Number(item.anioHasta || 0) || null;
+    const rangoConfirmadoEnCatalogo =
+      desde && hasta && anioNuevo >= desde && anioNuevo <= hasta;
+
+    if (rangoConfirmadoEnCatalogo) {
+      return (
+        `¡Sí, confirmado! ✅ En catálogo el **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) cubre el rango **${desde} al ${hasta}**, por lo que aplica igual para tu **${vehBase} ${anioNuevo}**.\n` +
+        `👉 Puedes comprarlo directo aquí: ${item.urlProductoWoo}`
+      );
+    }
+
+    return (
+      `⚠️ **Importante sobre el año ${anioNuevo}${anioPrev && anioPrev !== anioNuevo ? ` vs ${anioPrev}` : ''}:** El código **${nombreCorto}** (\`${item.skuPublicoFrp}\`) no tiene confirmado en catálogo que sea exactamente igual para el año **${anioNuevo}** (entre ${anioPrev || 'un año'} y ${anioNuevo} puede variar el largo, soporte o conector).\n` +
+      `Para no venderte una pieza que no te sirva, envíame la **patente o VIN** de tu **${vehBase} ${anioNuevo}** (o la medida de tu muestra) y lo validamos al tiro con mostrador técnico.`
+    );
+  }
 
   // 1. ¿Pregunta si es el par / juego / kit o si viene completo?
   if (/\b(par|dos|ambos|lados|juego|kit|completo|completa|unidad|individual|viene\s+con)\b/.test(limpio)) {

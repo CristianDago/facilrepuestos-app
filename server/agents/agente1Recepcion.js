@@ -180,12 +180,27 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4. ¿Está confirmando o detallando el modelo/motor de su auto (ej. "Es para mi changan s100 año 2012 1.0")?
+  // 4. ¿Está confirmando explícitamente el modelo/motor de su auto o preguntando si le sirve/calza?
+  if (
+    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d)\b/.test(
+      limpio
+    )
+  ) {
+    return (
+      `¡Sí, confirmado! ✅ El **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) es compatible con tu **${
+        vehStr || 'vehículo'
+      }**.\n` +
+      `👉 Puedes comprarlo directo aquí (en la web eliges despacho o retiro y el sistema me avisa automáticamente al pagar): ${item.urlProductoWoo}`
+    );
+  }
+
+  // 5. Si el cliente escribió otra frase o consulta general mientras tenía este ítem en pantalla,
+  //    NO repetir como robot "¡Sí, confirmado! ✅ El ... es compatible": preguntarle de forma natural si tiene alguna duda sobre ese repuesto o si desea cotizar otra pieza/vehículo.
   return (
-    `¡Sí, confirmado! ✅ El **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) es compatible con tu **${
-      vehStr || 'vehículo'
-    }**.\n` +
-    `👉 Puedes comprarlo directo aquí (en la web eliges despacho o retiro y el sistema me avisa automáticamente al pagar): ${item.urlProductoWoo}`
+    `Tengo en pantalla tu cotización de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**)${
+      vehStr ? ` para **${vehStr}**` : ''
+    }.\n` +
+    `¿Tienes alguna consulta sobre este repuesto o prefieres que coticemos otra pieza o un vehículo nuevo?`
   );
 }
 

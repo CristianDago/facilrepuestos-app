@@ -46,6 +46,7 @@ import {
 import { sincronizarTodosLosNodosAiloo } from '../services/ailooCatalogSync.js';
 import {
   obtenerContextoHoraChile,
+  calcularMinutosInactividadSesion,
   clasificarIntencionConversacional,
   contieneRepuestoRealOCodigo,
   esCambioDeVehiculoRespectoASesion,
@@ -923,7 +924,7 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bPARACHOQUE\s+FRONTAL\b/gi, 'PARACHOQUE DELANTERO'],
     [/\b(LADO\s+)?(PILOTO|CHOFER|CONDUCTOR)\b/gi, 'IZQUIERDO LH'],
     [/\b(LADO\s+)?(COPILOTO|ACOMPAÑANTE|ACOMPANANTE|PASAJERO)\b/gi, 'DERECHO RH'],
-    [/\bMENSULAS\b/gi, 'MENSULA'],
+    [/\bM[EÉ]NSULAS?\b/gi, 'MENSULA'],
     [/\bNEBLINEROS\b/gi, 'NEBLINERO'],
     [/\bOPTICOS\b/gi, 'OPTICO'],
     [/\bFOCOS\b/gi, 'FOCO'],
@@ -2105,11 +2106,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       confirmacionMesaWspPendiente: null,
     };
   }
-  const vehiculo = await resolverVehiculoOmnicanal({
+  let vehiculo = await resolverVehiculoOmnicanal({
     patenteInput: patenteForzada,
     textoMensaje: textoCombinado,
     vehiculoActual: cambioDeVehiculoDetectado ? null : sesion.vehiculoContexto || null,
   });
+
+  // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
+  // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
+  const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 ───────────────────────
   const infoRepuestoActual = extraerRepuestoYCategoria(textoCombinado, vehiculo);
@@ -2123,6 +2128,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion,
   });
 
+  if (clasificacion.tipo === 'BUSQUEDA_CATALOGO' && minutosInactivoActual >= 360) {
+    carritoActual = [];
+  }
+
   const sufijoCompraPausada = compraFuePausada
     ? '\n\n_(Tu compra quedó en pausa — escribe **COMPRAR** cuando quieras retomarla)_'
     : '';
@@ -2133,6 +2142,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     let accionTomadaConv = 'intencion_contextual_agente1';
     let pedidoActualizado = sesion.pedidoActivo || null;
     let repuestoPendienteNuevo = sesion.repuestoPendienteContexto || null;
+    let reiniciarVehiculo = false;
 
     if (clasificacion.tipo === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA') {
       accionTomadaConv = 'saludo_retoma_conversacion';
@@ -2180,6 +2190,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
       // Limpiar la cotización / carrito activo para que si el cliente vuelve a hablar o saludar no le repita el repuesto descartado
       carritoActual = [];
       repuestoPendienteNuevo = null;
+      if (clasificacion.reiniciarVehiculoTambien) {
+        reiniciarVehiculo = true;
+        vehiculo = null;
+      }
 
       if (pedidoActualizado && pedidoActualizado.estadoPago === 'pendiente_simulacion') {
         pedidoActualizado = {
@@ -2200,6 +2214,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
             .catch(() => null);
         }
         hechoBase = `¡Listo, no te preocupes! Dejé cancelado tu pedido \`${pedidoActualizado.codigoPedido}\` y limpié la cotización. Si necesitas buscar otro repuesto, dime qué pieza buscas y para qué vehículo.`;
+      } else if (clasificacion.reiniciarVehiculoTambien) {
+        hechoBase =
+          '¡Listo! Dejé limpia la conversación para comenzar una **nueva cotización** desde cero. 🚗 Cuéntame **qué repuesto necesitas** y la **patente** del vehículo (o marca, modelo y año) para revisarlo al tiro.';
       } else if (teniaCotizacionActiva) {
         hechoBase = `¡Comprendido, no te preocupes! Dejé descartada la cotización${
           nomDescartado ? ` del **${nomDescartado}**` : ''
@@ -2312,12 +2329,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
     return {
       vehiculoDetectado: vehiculo,
+      reiniciarVehiculo,
       carritoCotizado: carritoActual,
-      comunaCliente: sesion.comunaCliente || null,
-      modalidadEntrega: sesion.modalidadEntrega || null,
+      comunaCliente: reiniciarVehiculo ? null : sesion.comunaCliente || null,
+      modalidadEntrega: reiniciarVehiculo ? null : sesion.modalidadEntrega || null,
       pedidoActivo: pedidoActualizado,
       flujoCompra: estadoFlujoCompra,
       repuestoPendienteContexto: repuestoPendienteNuevo,
+      confirmacionMesaWspPendiente: reiniciarVehiculo ? null : sesion.confirmacionMesaWspPendiente || null,
       escalamientosAbiertos: sesion.escalamientosAbiertos || [],
       solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
       respuestaTexto: `${respuestaNatural}${sufijoCompraPausada}`,
@@ -3451,7 +3470,9 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
     };
 
     const mensajesActualizados = [...(sesion.mensajes || []), msgCliente, msgAgente];
-    const vehiculoContexto = resultadoCascada.vehiculoDetectado || sesion.vehiculoContexto || null;
+    const vehiculoContexto = resultadoCascada.reiniciarVehiculo
+      ? null
+      : resultadoCascada.vehiculoDetectado || sesion.vehiculoContexto || null;
     const camposActualizados = {
       estado: 'activa',
       archivadaEnBandeja: false,
@@ -4850,8 +4871,9 @@ export async function manejarWebhookPostMeta(req, res) {
     };
 
     const mensajesActualizados = [...(sesionFresca.mensajes || []), msgAgente];
-    const vehiculoContexto =
-      resultadoCascada.vehiculoDetectado || sesionFresca.vehiculoContexto || null;
+    const vehiculoContexto = resultadoCascada.reiniciarVehiculo
+      ? null
+      : resultadoCascada.vehiculoDetectado || sesionFresca.vehiculoContexto || null;
     const camposActualizados = {
       estado: 'activa',
       archivadaEnBandeja: false,

@@ -150,7 +150,29 @@ const FRASES_CANCELAR = new Set([
   'no quiero eso', 'otro repuesto', 'buscar otra cosa', 'empezar de nuevo',
   'reiniciar', 'borrar carrito', 'limpiar carrito', 'descartar',
   'ya no', 'no gracias cancelar', 'no gracias',
+  'nueva cotizacion', 'otra cotizacion', 'empezar de cero', 'partir de cero',
+  'eliminar conversacion', 'elimina esta conversacion', 'borrar conversacion',
+  'reiniciar conversacion', 'limpiar conversacion', 'borrar todo',
 ]);
+
+/**
+ * Detecta si el cliente pide iniciar una nueva cotización desde cero o eliminar/reiniciar la conversación actual
+ * (ej. "Necesito crear una nueva cotización", "Quiero comenzar una nueva cotización", "Necesito realizar otra cotización", "elimina esta conversacion").
+ */
+export function esSolicitudNuevaCotizacionOReinicio(texto = '') {
+  const limpio = String(texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!limpio) return false;
+  return /\b((?:crear|comenzar|iniciar|hacer|realizar|empezar|abrir|quiero|necesito)\s+(?:una\s+)?(?:nueva|otra)\s+cotizacion|nueva\s+cotizacion|otra\s+cotizacion|cotizar\s+de\s+nuevo|cotizar\s+otro\s+(?:auto|vehiculo|repuesto)|empezar\s+de\s+(?:nuevo|cero)|partir\s+de\s+cero|(?:elimina|eliminar|borra|borrar|limpia|limpiar|reinicia|reiniciar)\s+(?:esta\s+|la\s+|mi\s+)?(?:conversacion|chat|cotizacion|sesion|carrito|todo)|olvidar\s+todo|borrar\s+todo)\b/.test(
+    limpio
+  );
+}
 
 /**
  * Detecta si el mensaje del cliente es únicamente un saludo ("Hola", "Buenas", "Hola buenas tardes", "Hola estás?")
@@ -171,21 +193,19 @@ export function esSaludoSimpleCliente(texto = '') {
 }
 
 /**
- * Calcula cuántos minutos han pasado desde el último mensaje previo en la conversación
- * (ignorando el mensaje entrante actual que se acaba de pushear al final de `sesion.mensajes`).
+ * Calcula cuántos minutos han pasado desde el último mensaje enviado por el AGENTE en la conversación
+ * (ignorando todas las burbujas entrantes del cliente de la ráfaga actual, que pueden haber esperado los 5s+ de debounce).
  */
 export function calcularMinutosInactividadSesion(sesion = {}) {
   const mensajes = Array.isArray(sesion.mensajes) ? sesion.mensajes : [];
   if (mensajes.length === 0) return 0;
 
   const ahoraMs = Date.now();
-  // Buscar el último mensaje del agente_ia (o el penúltimo mensaje de la lista)
   for (let i = mensajes.length - 1; i >= 0; i--) {
     const m = mensajes[i];
+    if (m?.autor === 'cliente' || m?.rol === 'cliente') continue;
     const ts = Date.parse(m?.creadoEn || '') || 0;
     if (!ts) continue;
-    // Ignorar burbujas creadas hace menos de 8 segundos (son parte de la ráfaga actual del cliente)
-    if (ahoraMs - ts < 8000 && m.autor === 'cliente') continue;
     return Math.max(0, Math.round((ahoraMs - ts) / 60000));
   }
   return 0;
@@ -316,10 +336,11 @@ export function esMensajeCancelarPedido(texto = '') {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z\s]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (FRASES_CANCELAR.has(limpio)) return true;
+  if (esSolicitudNuevaCotizacionOReinicio(limpio)) return true;
   return /\b(ya\s+no\s+lo\s+quiero|no\s+lo\s+quiero(?:\s+ya)?|cancelar\s+(?:la\s+)?cotizacion|descartar\s+(?:la\s+)?cotizacion|quiero\s+cotizar\s+otra\s+cosa|busco\s+otra\s+cosa)\b/.test(
     limpio
   );
@@ -412,9 +433,12 @@ export function clasificarIntencionConversacional({
   );
   const esCodigoOemDirecto = /\b([A-Z0-9]{5}[-][A-Z0-9]{4,7}|FRP-[A-Z]{3}-[A-Z0-9-]+|\d{12,13})\b/i.test(textoBruto);
 
-  // 1. Cancelar pedido pendiente o descartar cotización activa
+  // 1. Cancelar pedido pendiente, descartar cotización activa o iniciar una nueva cotización desde cero
   if (esMensajeCancelarPedido(textoBruto)) {
-    return { tipo: 'CANCELAR_PEDIDO' };
+    return {
+      tipo: 'CANCELAR_PEDIDO',
+      reiniciarVehiculoTambien: esSolicitudNuevaCotizacionOReinicio(textoBruto),
+    };
   }
 
   // 1.B Si viene del saludo de retoma ("¿Aún sigues interesado en el ... que cotizamos o quieres ver algo nuevo?")

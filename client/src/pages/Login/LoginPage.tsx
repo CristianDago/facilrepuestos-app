@@ -239,7 +239,7 @@ export default function LoginPage() {
                 <span className={styles.optionIcon}>◈</span>
                 <div>
                   <span className={styles.optionTitle}>Administración & Omnicanal</span>
-                  <span className={styles.optionDesc}>Centro de Mando Repuestos, Repuestín WSP, POS y Taller</span>
+                  <span className={styles.optionDesc}>Centro de Mando Repuestos, Repuestín WSP y POS</span>
                 </div>
               </button>
 
@@ -256,30 +256,6 @@ export default function LoginPage() {
                 <div>
                   <span className={styles.optionTitle}>Repuestín · Cotizador WhatsApp</span>
                   <span className={styles.optionDesc}>Acceso rápido al asistente de repuestos por patente</span>
-                </div>
-              </button>
-
-              <button className={styles.option} onClick={() => setVista('mecanico')}>
-                <span className={styles.optionIcon}>🔧</span>
-                <div>
-                  <span className={styles.optionTitle}>Módulo Taller · Mecánicos</span>
-                  <span className={styles.optionDesc}>Órdenes de trabajo y calendario de taller</span>
-                </div>
-              </button>
-
-              <button className={styles.option} onClick={() => navigate('/cliente')}>
-                <span className={styles.optionIcon}>🚗</span>
-                <div>
-                  <span className={styles.optionTitle}>Consulta tu Vehículo (Taller)</span>
-                  <span className={styles.optionDesc}>Ingresa tu patente y revisa el estado de servicio</span>
-                </div>
-              </button>
-
-              <button className={styles.option} onClick={() => navigate('/taller')}>
-                <span className={styles.optionIcon}>🖥</span>
-                <div>
-                  <span className={styles.optionTitle}>Pantalla de Taller</span>
-                  <span className={styles.optionDesc}>Tablero en vivo de órdenes en proceso</span>
                 </div>
               </button>
             </div>

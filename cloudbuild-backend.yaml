@@ -4,11 +4,9 @@ steps:
     args:
       - '-c'
       - |
-        gcloud services enable aiplatform.googleapis.com vision.googleapis.com generativelanguage.googleapis.com --project=facilrepuestos-prod --quiet || true
-        gcloud projects add-iam-policy-binding facilrepuestos-prod --member="serviceAccount:271258776702-compute@developer.gserviceaccount.com" --role="roles/aiplatform.user" --quiet || true
-        gcloud projects add-iam-policy-binding facilrepuestos-prod --member="serviceAccount:271258776702-compute@developer.gserviceaccount.com" --role="roles/serviceusage.serviceUsageConsumer" --quiet || true
-        gcloud sql instances patch facilrepuestos-db-prod --activation-policy=ALWAYS --project=facilrepuestos-prod --quiet || true
-        gcloud compute instances start facilrepuestos-web-prod-vm --zone=southamerica-west1-a --project=facilrepuestos-prod --quiet || true
+        gcloud services enable aiplatform.googleapis.com vision.googleapis.com --project=facilrepuestos-prod --quiet < /dev/null || true
+        gcloud sql instances patch facilrepuestos-db-prod --activation-policy=ALWAYS --project=facilrepuestos-prod --quiet < /dev/null || true
+        gcloud compute instances start facilrepuestos-web-prod-vm --zone=southamerica-west1-a --project=facilrepuestos-prod --quiet < /dev/null || true
   - name: 'gcr.io/cloud-builders/docker'
     args: ['build', '-t', 'gcr.io/$PROJECT_ID/facilrepuestos-api', '.']
   - name: 'gcr.io/cloud-builders/docker'

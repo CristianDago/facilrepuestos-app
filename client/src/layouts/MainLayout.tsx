@@ -326,6 +326,15 @@ export default function MainLayout() {
           <div className="nav-section">
             <div className="nav-section-label">Administración</div>
             <NavLink
+              to="/usuarios"
+              onClick={closeSidebar}
+              className={({ isActive }) =>
+                `nav-item ${isActive ? "active" : ""}`
+              }
+            >
+              <span className="nav-icon">🔐</span> Usuarios & Accesos ERP
+            </NavLink>
+            <NavLink
               to="/estadisticas"
               onClick={closeSidebar}
               className={({ isActive }) =>
@@ -540,8 +549,23 @@ export default function MainLayout() {
 
           <div className={`header-right ${styles.headerRight}`}>
             {user && (
-              <span className={styles.headerUserName}>
-                {user.nombre} {user.apellido}
+              <span className={styles.headerUserName} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {user.rol === 'visualizador' && (
+                  <span
+                    style={{
+                      background: '#e0f2fe',
+                      color: '#0369a1',
+                      border: '1px solid #7dd3fc',
+                      borderRadius: 999,
+                      padding: '2px 8px',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    👁️ Solo Visualización
+                  </span>
+                )}
+                <span>{user.nombre} {user.apellido}</span>
               </span>
             )}
             <button

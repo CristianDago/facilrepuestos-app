@@ -385,7 +385,13 @@ router.post('/venta', requireAuth, async (req, res) => {
 
         const data = docSnap.data();
 
-        if (esProveedor && data.proveedorId !== req.user.docId) {
+        const esOlivaresPropia =
+          req.user.docId === 'tienda-olivares-224' || Boolean(req.user.esTiendaPropia);
+        const perteneceItem =
+          data.proveedorId === req.user.docId ||
+          (esOlivaresPropia && (!data.proveedorId || data.origen === 'stock_propio'));
+
+        if (esProveedor && !perteneceItem) {
           throw new Error(`No tienes permiso para vender el ítem "${data.nombre || data.codigo}" de otro proveedor`);
         }
 
@@ -472,6 +478,14 @@ router.get('/ventas', requireAuth, async (req, res, next) => {
   try {
     let snap;
     if (req.user.rol === 'proveedor') {
+      if (req.user.docId === 'tienda-olivares-224' || req.user.esTiendaPropia) {
+        const allSnap = await db.collection('ventas_pos').orderBy('fecha', 'desc').limit(100).get();
+        const filtradas = allSnap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((v) => !v.proveedorId || v.proveedorId === 'tienda-olivares-224')
+          .slice(0, 50);
+        return res.json({ success: true, data: filtradas });
+      }
       snap = await db.collection('ventas_pos').where('proveedorId', '==', req.user.docId).get();
     } else {
       snap = await db.collection('ventas_pos').orderBy('fecha', 'desc').limit(50).get();

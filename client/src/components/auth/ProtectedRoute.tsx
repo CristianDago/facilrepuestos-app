@@ -22,7 +22,21 @@ export default function ProtectedRoute({ children, roles }: Props) {
   }
 
   if (!user) return <Navigate to="/login" replace />;
-  if (roles && !roles.includes(user.rol)) return <Navigate to="/" replace />;
+
+  const tienePermiso =
+    !roles ||
+    roles.includes(user.rol) ||
+    (roles.includes('admin') && user.rol === 'visualizador');
+
+  if (!tienePermiso) {
+    const rutaPorRol =
+      user.rol === 'proveedor'
+        ? '/proveedor'
+        : user.rol === 'mecanico' || user.rol === 'administrativo'
+        ? '/mecanico'
+        : '/';
+    return <Navigate to={rutaPorRol} replace />;
+  }
 
   return <>{children}</>;
 }

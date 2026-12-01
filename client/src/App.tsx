@@ -26,6 +26,7 @@ import Proveedores      from './pages/Proveedores/Proveedores';
 import DirectorioProveedoresWsp from './pages/Proveedores/DirectorioProveedoresWsp';
 import CostosFijos      from './pages/CostosFijos/CostosFijos';
 import Trabajadores     from './pages/Trabajadores/Trabajadores';
+import GestionUsuariosErp from './pages/Usuarios/GestionUsuariosErp';
 import Estadisticas     from './pages/Estadisticas/Estadisticas';
 import Configuracion    from './pages/Configuracion/Configuracion';
 
@@ -124,6 +125,7 @@ export default function App() {
               <Route path="mesa-wsp"                 element={<MesaCotizacionWsp />} />
               <Route path="costos-fijos"             element={<CostosFijos />} />
               <Route path="mantenimiento"            element={<Mantenimiento />} />
+              <Route path="usuarios"                 element={<GestionUsuariosErp />} />
               <Route path="trabajadores"             element={<Trabajadores />} />
               <Route path="estadisticas"             element={<Estadisticas />} />
               <Route path="configuracion"            element={<Configuracion />} />

@@ -132,8 +132,15 @@ export default function PanelProveedor() {
           <div className={styles.headerDivider} />
 
           <div className={styles.titleBlock}>
-            <div className={styles.headerTitle}>PANEL PROVEEDOR</div>
-            <div className={styles.headerSub}>{user?.nombre || "PROVEEDOR ASOCIADO"}</div>
+            <div className={styles.headerTitle}>
+              {user?.esTiendaPropia || user?.proveedorId === "tienda-olivares-224"
+                ? "PANEL ERP TIENDA FÍSICA"
+                : "PANEL ERP PROVEEDOR"}
+            </div>
+            <div className={styles.headerSub}>
+              {user?.proveedorNombre || user?.nombre || "TIENDA / PROVEEDOR ASOCIADO"}
+              {user?.subRolErp === "erp_usuario" ? " · Mostrador POS" : " · Admin ERP"}
+            </div>
           </div>
 
           {/* Iconos rápidos de vista en cabecera (solo escritorio) */}

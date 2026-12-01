@@ -72,20 +72,35 @@ export async function requireAuth(req, res, next) {
     try {
       const payloadJson = Buffer.from(token.slice('dev-token:'.length), 'base64').toString('utf8');
       const devUser = JSON.parse(payloadJson);
-      const esSesionAdminCorp =
-        devUser.uid === 'admin-facilrepuestos' &&
-        (devUser.email === 'admin@facilrepuestos.cl' || devUser.email === 'admin@facilrepuesto.cl');
-      if (process.env.NODE_ENV !== 'production' || esSesionAdminCorp) {
-        const rol = devUser.rol || 'admin';
-        const isProv = rol === 'proveedor';
+      const emailDev = String(devUser.email || '').toLowerCase();
+      const esSesionCorp =
+        devUser.uid === 'admin-facilrepuestos' ||
+        emailDev.endsWith('@facilrepuestos.cl') ||
+        emailDev.endsWith('@facilrepuesto.cl') ||
+        emailDev.endsWith('@11solutions.cl');
+      if (process.env.NODE_ENV !== 'production' || esSesionCorp) {
+        const rolBruto = devUser.rol || 'admin';
+        const isProv = rolBruto === 'proveedor' || rolBruto === 'erp_admin' || rolBruto === 'erp_usuario';
+        const rol = isProv ? 'proveedor' : rolBruto;
+        if (rol === 'visualizador' && req.method !== 'GET') {
+          return res.status(403).json({
+            success: false,
+            error: 'Tu cuenta es de Solo Visualización y no permite realizar modificaciones.',
+          });
+        }
+        const provId = devUser.proveedorId || (isProv ? 'tienda-olivares-224' : 'dev-admin-doc');
         req.uid = devUser.uid || (isProv ? 'dev-user-proveedor' : 'dev-user-admin');
         req.user = {
           uid: req.uid,
-          email: devUser.email || (isProv ? 'proveedor@facilrepuestos.cl' : 'taller@drmotors.cl'),
+          email: devUser.email || (isProv ? 'olivares@facilrepuestos.cl' : 'taller@drmotors.cl'),
           rol,
-          nombre: devUser.nombre || (isProv ? 'Proveedor Demo' : 'Taller Dr. Motors'),
-          apellido: devUser.apellido || '(Local)',
-          docId: isProv ? 'prov-demo-001' : 'dev-admin-doc',
+          subRolErp: devUser.subRolErp || (rolBruto === 'erp_usuario' ? 'erp_usuario' : isProv ? 'erp_admin' : undefined),
+          nombre: devUser.nombre || (isProv ? 'Tienda Física Enrique Olivares 224' : 'Taller Dr. Motors'),
+          apellido: devUser.apellido || '',
+          docId: provId,
+          proveedorId: isProv ? provId : undefined,
+          proveedorNombre: devUser.proveedorNombre || (isProv ? devUser.nombre : undefined),
+          esTiendaPropia: Boolean(devUser.esTiendaPropia || provId === 'tienda-olivares-224'),
           activo: true,
         };
         return next();
@@ -123,7 +138,25 @@ export async function requireAuth(req, res, next) {
 
     const { db } = await import('../config/firebase.js');
 
-    // 1) Trabajadores (admin / mecánico / administrativo) por UID
+    const normalizarPerfilUsuario = (perfil, docIdReal) => {
+      const rolRaw = perfil.rol || 'mecanico';
+      const esErp = rolRaw === 'proveedor' || rolRaw === 'erp_admin' || rolRaw === 'erp_usuario';
+      const rolEfectivo = esErp ? 'proveedor' : rolRaw;
+      const provId = esErp ? (perfil.proveedorId || docIdReal) : docIdReal;
+      return {
+        uid: decoded.uid,
+        ...perfil,
+        rol: rolEfectivo,
+        subRolErp: esErp ? (perfil.subRolErp || (rolRaw === 'erp_usuario' ? 'erp_usuario' : 'erp_admin')) : undefined,
+        usuarioDocId: docIdReal,
+        docId: provId,
+        proveedorId: esErp ? provId : perfil.proveedorId,
+        proveedorNombre: esErp ? (perfil.proveedorNombre || perfil.nombre || 'Tienda ERP') : perfil.proveedorNombre,
+        esTiendaPropia: Boolean(perfil.esTiendaPropia || provId === 'tienda-olivares-224'),
+      };
+    };
+
+    // 1) Trabajadores / Usuarios (admin / visualizador / erp_admin / erp_usuario / mecánico / administrativo) por UID
     const snap = await db.collection('usuarios').where('uid', '==', decoded.uid).limit(1).get();
     if (!snap.empty) {
       const perfil = snap.docs[0].data();
@@ -131,7 +164,13 @@ export async function requireAuth(req, res, next) {
       if (perfil.activo === false) {
         return res.status(403).json({ success: false, error: 'Cuenta desactivada' });
       }
-      req.user = { uid: decoded.uid, ...perfil, docId: snap.docs[0].id };
+      req.user = normalizarPerfilUsuario(perfil, snap.docs[0].id);
+      if (req.user.rol === 'visualizador' && req.method !== 'GET') {
+        return res.status(403).json({
+          success: false,
+          error: 'Tu cuenta es de Solo Visualización y no permite realizar modificaciones.',
+        });
+      }
       return next();
     }
 
@@ -150,16 +189,53 @@ export async function requireAuth(req, res, next) {
           return res.status(403).json({ success: false, error: 'Cuenta desactivada' });
         }
         await docSnap.ref.update({ uid: decoded.uid, updatedAt: new Date().toISOString() }).catch(() => null);
-        req.user = { uid: decoded.uid, ...perfil, docId: docSnap.id };
+        req.user = normalizarPerfilUsuario(perfil, docSnap.id);
+        if (req.user.rol === 'visualizador' && req.method !== 'GET') {
+          return res.status(403).json({
+            success: false,
+            error: 'Tu cuenta es de Solo Visualización y no permite realizar modificaciones.',
+          });
+        }
         return next();
       }
     }
 
-    // 2) Proveedores (acceso limitado: subir/ver solo sus propios repuestos)
+    // 2) Proveedores / Tiendas ERP por UID o por Email
     const snapProv = await db.collection('proveedores').where('uid', '==', decoded.uid).limit(1).get();
     if (!snapProv.empty) {
-      req.user = { uid: decoded.uid, ...snapProv.docs[0].data(), rol: 'proveedor', docId: snapProv.docs[0].id };
+      const pData = snapProv.docs[0].data();
+      req.user = {
+        uid: decoded.uid,
+        ...pData,
+        rol: 'proveedor',
+        subRolErp: 'erp_admin',
+        docId: snapProv.docs[0].id,
+        proveedorId: snapProv.docs[0].id,
+        proveedorNombre: pData.nombre || 'Tienda ERP',
+        esTiendaPropia: Boolean(pData.esTiendaPropia || snapProv.docs[0].id === 'tienda-olivares-224'),
+      };
       return next();
+    }
+
+    if (decoded.email) {
+      const emailLower = String(decoded.email).toLowerCase();
+      const snapProvEmail = await db.collection('proveedores').where('email', '==', emailLower).limit(1).get();
+      if (!snapProvEmail.empty) {
+        const docProv = snapProvEmail.docs[0];
+        const pData = docProv.data();
+        await docProv.ref.update({ uid: decoded.uid, updatedAt: new Date().toISOString() }).catch(() => null);
+        req.user = {
+          uid: decoded.uid,
+          ...pData,
+          rol: 'proveedor',
+          subRolErp: 'erp_admin',
+          docId: docProv.id,
+          proveedorId: docProv.id,
+          proveedorNombre: pData.nombre || 'Tienda ERP',
+          esTiendaPropia: Boolean(pData.esTiendaPropia || docProv.id === 'tienda-olivares-224'),
+        };
+        return next();
+      }
     }
 
     return res.status(403).json({ success: false, error: 'Usuario sin perfil asignado' });
@@ -169,13 +245,19 @@ export async function requireAuth(req, res, next) {
 }
 
 /**
- * Requiere personal del taller (admin / mecánico / administrativo).
+ * Requiere personal del taller (admin / visualizador / mecánico / administrativo).
  * Bloquea a los proveedores y al lector de DrPartes. Usar SIEMPRE después de requireAuth.
  */
 export function requireStaff(req, res, next) {
   const rol = req.user?.rol;
   if (!req.user || rol === 'proveedor' || rol === ROL_LECTOR_DRPARTES) {
-    return res.status(403).json({ success: false, error: 'Acceso solo para personal del taller' });
+    return res.status(403).json({ success: false, error: 'Acceso solo para personal del sistema' });
+  }
+  if (rol === 'visualizador' && req.method !== 'GET') {
+    return res.status(403).json({
+      success: false,
+      error: 'Tu cuenta es de Solo Visualización y no permite realizar modificaciones.',
+    });
   }
   next();
 }
@@ -195,9 +277,12 @@ export const chain = (...mws) => (req, res, next) => {
 };
 
 /**
- * Middleware que requiere rol admin
+ * Middleware que requiere rol admin (permite lectura GET a visualizador)
  */
 export function requireAdmin(req, res, next) {
+  if (req.user?.rol === 'visualizador' && req.method === 'GET') {
+    return next();
+  }
   if (req.user?.rol !== 'admin') {
     return res.status(403).json({ success: false, error: 'Acceso solo para administradores' });
   }

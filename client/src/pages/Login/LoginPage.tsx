@@ -360,50 +360,156 @@ function LoginMecanico({ onBack }: { onBack: () => void }) {
   );
 }
 
-// ─── LOGIN PROVEEDOR ──────────────────────────────────────
+// ─── LOGIN PROVEEDOR / TIENDA ERP (CON CORREO Y CONTRASEÑA) ─────────────────
 function LoginProveedor({ onBack }: { onBack: () => void }) {
   const { loginProveedor } = useAuth();
-  const [rut, setRut]             = useState('');
-  const [password, setPassword]   = useState('');
-  const [error, setError]         = useState('');
+  const [emailOrRut, setEmailOrRut] = useState('');
+  const [password, setPassword]     = useState('');
+  const [modoOlvido, setModoOlvido] = useState(false);
+  const [nuevaClave, setNuevaClave] = useState('');
+  const [confirmarClave, setConfirmarClave] = useState('');
+  const [error, setError]           = useState('');
+  const [mensajeExito, setMensajeExito] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  const handleRut = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setRut(formatRut(e.target.value));
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setMensajeExito('');
     setSubmitting(true);
     try {
-      await loginProveedor(rut, password);
-      // No llamar navigate aquí — LoginPage lo hace cuando user queda seteado
+      await loginProveedor(emailOrRut.trim(), password);
     } catch (err: any) {
-      console.error('Error al iniciar sesión proveedor:', err);
+      console.error('Error al iniciar sesión proveedor/tienda ERP:', err);
       const code = err?.code ? ` (${err.code})` : '';
-      setError((err?.message || 'RUT o contraseña incorrectos') + code);
+      setError((err?.message || 'Correo o contraseña incorrectos') + code);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleRecuperarClaveProveedor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setMensajeExito('');
+    const correoLimpio = emailOrRut.trim().toLowerCase();
+    if (!correoLimpio || !correoLimpio.includes('@')) {
+      setError('Ingresa tu correo electrónico.');
+      return;
+    }
+    if (!nuevaClave || nuevaClave.length < 6) {
+      setError('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (nuevaClave !== confirmarClave) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      localStorage.setItem(`facilrepuestos_clave_${correoLimpio}`, nuevaClave);
+      const apiBase = resolveApiBaseUrl();
+      const resp = await fetch(`${apiBase}/api/usuarios/recuperar-clave`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: correoLimpio, nuevaPassword: nuevaClave }),
+      });
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok && json?.error) {
+        throw new Error(json.error);
+      }
+      setMensajeExito('✅ Contraseña actualizada. Iniciando sesión en tu Portal ERP...');
+      setPassword(nuevaClave);
+      setModoOlvido(false);
+      await loginProveedor(correoLimpio, nuevaClave);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo actualizar la contraseña.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (modoOlvido) {
+    return (
+      <form onSubmit={handleRecuperarClaveProveedor} className={styles.form}>
+        <button type="button" className={styles.backBtn} onClick={() => setModoOlvido(false)}>
+          ← Volver al inicio de sesión
+        </button>
+        <div className={styles.formTitle}>Recuperar Clave Portal ERP</div>
+        {error && <div className={styles.error}>{error}</div>}
+        {mensajeExito && (
+          <div
+            style={{
+              background: 'rgba(34, 197, 94, 0.16)',
+              border: '1px solid rgba(34, 197, 94, 0.45)',
+              borderRadius: '8px',
+              padding: '0.75rem 1rem',
+              color: '#86EFAC',
+              fontSize: '0.82rem',
+            }}
+          >
+            {mensajeExito}
+          </div>
+        )}
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Correo Electrónico</label>
+          <input
+            className={styles.formInput}
+            type="email"
+            value={emailOrRut}
+            onChange={(e) => setEmailOrRut(e.target.value)}
+            placeholder="olivares@facilrepuestos.cl"
+            required
+            autoFocus
+          />
+        </div>
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Nueva Contraseña (mín. 6 caracteres)</label>
+          <input
+            className={styles.formInput}
+            type="password"
+            value={nuevaClave}
+            onChange={(e) => setNuevaClave(e.target.value)}
+            placeholder="••••••••"
+            required
+            minLength={6}
+          />
+        </div>
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Confirmar Nueva Contraseña</label>
+          <input
+            className={styles.formInput}
+            type="password"
+            value={confirmarClave}
+            onChange={(e) => setConfirmarClave(e.target.value)}
+            placeholder="••••••••"
+            required
+            minLength={6}
+          />
+        </div>
+        <button className={`btn btn-primary ${styles.submitBtn}`} type="submit" disabled={submitting}>
+          {submitting ? 'Actualizando...' : 'Guardar Clave e Ingresar'}
+        </button>
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className={styles.form}>
       <button type="button" className={styles.backBtn} onClick={onBack}>← Volver</button>
-      <div className={styles.formTitle}>Acceso Proveedores</div>
+      <div className={styles.formTitle}>Acceso Tiendas & Proveedores ERP</div>
       {error && <div className={styles.error}>{error}</div>}
       <div className={styles.group}>
-        <label className={styles.formLabel}>RUT</label>
+        <label className={styles.formLabel}>Correo Electrónico</label>
         <input
           className={styles.formInput}
           type="text"
-          value={rut}
-          onChange={handleRut}
-          placeholder="76.123.456-7"
+          value={emailOrRut}
+          onChange={e => setEmailOrRut(e.target.value)}
+          placeholder="olivares@facilrepuestos.cl"
           required
           autoFocus
-          maxLength={12}
         />
       </div>
       <div className={styles.group}>
@@ -417,8 +523,28 @@ function LoginProveedor({ onBack }: { onBack: () => void }) {
           required
         />
       </div>
-      <button className={`btn btn-dark ${styles.submitBtn}`} type="submit" disabled={submitting}>
-        {submitting ? 'Ingresando...' : 'Ingresar'}
+      <button className={`btn btn-primary ${styles.submitBtn}`} type="submit" disabled={submitting}>
+        {submitting ? 'Ingresando...' : 'Ingresar al Portal ERP'}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setModoOlvido(true);
+          setError('');
+          setMensajeExito('');
+        }}
+        style={{
+          background: 'none',
+          border: 'none',
+          color: '#93B4DB',
+          fontSize: '0.8rem',
+          cursor: 'pointer',
+          textDecoration: 'underline',
+          marginTop: '0.25rem',
+          textAlign: 'center',
+        }}
+      >
+        ¿Olvidaste tu clave? Restablecer con mi correo
       </button>
     </form>
   );
@@ -437,7 +563,13 @@ export default function LoginPage() {
   useEffect(() => {
     if (loading) return;
     if (!user) return;
-    const destino: Record<Rol, string> = { admin: '/', mecanico: '/mecanico', administrativo: '/mecanico', proveedor: '/proveedor' };
+    const destino: Record<Rol, string> = {
+      admin: '/',
+      visualizador: '/',
+      mecanico: '/mecanico',
+      administrativo: '/mecanico',
+      proveedor: '/proveedor',
+    };
     navigate(destino[user.rol] ?? '/', { replace: true });
   }, [user, loading]);
 

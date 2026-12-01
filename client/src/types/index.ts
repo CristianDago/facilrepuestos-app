@@ -706,7 +706,11 @@ export interface Usuario {
   email: string;
   especialidad?: string;
   cargo?: string;
-  rol: 'admin' | 'mecanico' | 'administrativo';
+  rol: 'admin' | 'visualizador' | 'mecanico' | 'administrativo' | 'proveedor';
+  subRolErp?: 'erp_admin' | 'erp_usuario';
+  proveedorId?: string;
+  proveedorNombre?: string;
+  esTiendaPropia?: boolean;
   activo: boolean;
   contratoUrl?: string;       // link al documento del contrato (uno solo, se reemplaza)
   contratoFileName?: string;

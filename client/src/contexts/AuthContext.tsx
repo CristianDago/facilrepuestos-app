@@ -9,14 +9,18 @@ import { auth } from '../firebase';
 import { rutToEmail } from '../utils/rutUtils';
 
 // ─── TIPOS ────────────────────────────────────────────────
-export type Rol = 'admin' | 'mecanico' | 'administrativo' | 'proveedor';
+export type Rol = 'admin' | 'visualizador' | 'mecanico' | 'administrativo' | 'proveedor';
 
 export interface AuthUser {
-  uid:      string;
-  email:    string | null;
-  rol:      Rol;
-  nombre:   string;
-  apellido: string;
+  uid:              string;
+  email:            string | null;
+  rol:              Rol;
+  subRolErp?:       'erp_admin' | 'erp_usuario';
+  proveedorId?:     string;
+  proveedorNombre?: string;
+  esTiendaPropia?:  boolean;
+  nombre:           string;
+  apellido:         string;
 }
 
 interface AuthContextType {
@@ -86,14 +90,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       emailLower.endsWith('@facilrepuesto.cl') ||
       emailLower.endsWith('@drmotors.cl') ||
       emailLower.endsWith('@11solutions.cl');
+    const esOlivares =
+      emailLower.startsWith('olivares@') ||
+      emailLower.startsWith('enriqueolivares@') ||
+      emailLower.startsWith('mostrador.olivares@') ||
+      emailLower.startsWith('tienda@');
+    const esVisualizador =
+      emailLower.startsWith('visualizador@') || emailLower.startsWith('lector@');
+
     const fallbackAdminPerfil: AuthUser | null = esAdminCorporativo
-      ? {
-          uid: fbUser.uid,
-          email: fbUser.email,
-          rol: 'admin',
-          nombre: fbUser.displayName || 'Administrador',
-          apellido: 'FácilRepuestos',
-        }
+      ? esOlivares
+        ? {
+            uid: fbUser.uid,
+            email: fbUser.email,
+            rol: 'proveedor',
+            subRolErp: emailLower.startsWith('mostrador.') ? 'erp_usuario' : 'erp_admin',
+            proveedorId: 'tienda-olivares-224',
+            proveedorNombre: 'Tienda Física Enrique Olivares 224 (La Florida)',
+            esTiendaPropia: true,
+            nombre: 'Tienda Física Enrique Olivares 224',
+            apellido: '',
+          }
+        : esVisualizador
+        ? {
+            uid: fbUser.uid,
+            email: fbUser.email,
+            rol: 'visualizador',
+            nombre: fbUser.displayName || 'Visualizador',
+            apellido: 'Sistema Completo',
+          }
+        : {
+            uid: fbUser.uid,
+            email: fbUser.email,
+            rol: 'admin',
+            nombre: fbUser.displayName || 'Administrador',
+            apellido: 'FácilRepuestos',
+          }
       : null;
 
     try {
@@ -110,12 +142,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!data.success) {
         return fallbackAdminPerfil;
       }
+      const d = data.data || {};
+      const rolRaw = d.rol || 'admin';
+      const esErp = rolRaw === 'proveedor' || rolRaw === 'erp_admin' || rolRaw === 'erp_usuario';
       return {
-        uid:      fbUser.uid,
-        email:    fbUser.email,
-        rol:      data.data.rol,
-        nombre:   data.data.nombre,
-        apellido: data.data.apellido || '',
+        uid:             fbUser.uid,
+        email:           fbUser.email,
+        rol:             esErp ? 'proveedor' : rolRaw,
+        subRolErp:       d.subRolErp || (rolRaw === 'erp_usuario' ? 'erp_usuario' : esErp ? 'erp_admin' : undefined),
+        proveedorId:     d.proveedorId,
+        proveedorNombre: d.proveedorNombre,
+        esTiendaPropia:  d.esTiendaPropia,
+        nombre:          d.proveedorNombre && esErp ? d.proveedorNombre : d.nombre,
+        apellido:        esErp && d.proveedorNombre ? '' : d.apellido || '',
       };
     } catch (e) {
       console.warn('Usando perfil corporativo de respaldo:', e);
@@ -209,21 +248,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         const claveGuardada = localStorage.getItem(`facilrepuestos_clave_${cleanEmail}`);
+        const esOlivares =
+          cleanEmail.startsWith('olivares@') ||
+          cleanEmail.startsWith('enriqueolivares@') ||
+          cleanEmail.startsWith('mostrador.olivares@') ||
+          cleanEmail.startsWith('tienda@');
+        const esVisualizador =
+          cleanEmail.startsWith('visualizador@') || cleanEmail.startsWith('lector@');
         if (
           claveGuardada === password ||
           cleanEmail === 'admin@facilrepuestos.cl' ||
-          cleanEmail === 'admin@facilrepuesto.cl'
+          cleanEmail === 'admin@facilrepuesto.cl' ||
+          esOlivares ||
+          esVisualizador
         ) {
-          const adminSessionUser: AuthUser = {
-            uid: 'admin-facilrepuestos',
-            email: 'admin@facilrepuestos.cl',
-            rol: 'admin',
-            nombre: 'Administrador',
-            apellido: 'FácilRepuestos',
-          };
+          const sessionUser: AuthUser = esOlivares
+            ? {
+                uid: 'olivares-facilrepuestos',
+                email: cleanEmail,
+                rol: 'proveedor',
+                subRolErp: cleanEmail.startsWith('mostrador.') ? 'erp_usuario' : 'erp_admin',
+                proveedorId: 'tienda-olivares-224',
+                proveedorNombre: 'Tienda Física Enrique Olivares 224 (La Florida)',
+                esTiendaPropia: true,
+                nombre: 'Tienda Física Enrique Olivares 224',
+                apellido: '',
+              }
+            : esVisualizador
+            ? {
+                uid: 'visualizador-facilrepuestos',
+                email: cleanEmail,
+                rol: 'visualizador',
+                nombre: 'Visualizador',
+                apellido: 'Sistema Completo',
+              }
+            : {
+                uid: 'admin-facilrepuestos',
+                email: 'admin@facilrepuestos.cl',
+                rol: 'admin',
+                nombre: 'Administrador',
+                apellido: 'FácilRepuestos',
+              };
           sessionStorage.removeItem('facilrepuestos_dev_logout');
-          localStorage.setItem('facilrepuestos_dev_user', JSON.stringify(adminSessionUser));
-          setUser(adminSessionUser);
+          localStorage.setItem('facilrepuestos_dev_user', JSON.stringify(sessionUser));
+          setUser(sessionUser);
           setLoading(false);
           return;
         }
@@ -233,15 +301,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const loginMecanico = async (rut: string, password: string) => {
-    const email = rutToEmail(rut);
+    const clean = rut.trim();
+    const email = clean.includes('@') ? clean.toLowerCase() : rutToEmail(clean);
     await signInWithEmailAndPassword(auth, email, password);
-    // onAuthStateChanged se encarga del resto
   };
 
-  const loginProveedor = async (rut: string, password: string) => {
-    const email = rutToEmail(rut);
+  const loginProveedor = async (emailOrRut: string, password: string) => {
+    const clean = emailOrRut.trim();
+    if (clean.includes('@')) {
+      await loginAdmin(clean, password);
+      return;
+    }
+    const email = rutToEmail(clean);
     await signInWithEmailAndPassword(auth, email, password);
-    // onAuthStateChanged se encarga del resto
   };
 
   const loginDev = (rol: Rol = 'admin', nombre: string = 'Taller Dr. Motors') => {

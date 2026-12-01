@@ -85,9 +85,40 @@ function itemParaLector(doc, proveedor) {
   };
 }
 
+// Verifica si un ítem del inventario pertenece al proveedor/tienda ERP autenticado.
+// Si el usuario pertenece a `tienda-olivares-224` (Tienda Física Enrique Olivares 224),
+// incluye también todos los repuestos de bodega propia (`!item.proveedorId`, `stock_propio`, `FRP-OWN-*`, `FRP-OLI-*`).
+function itemPerteneceAUsuarioProveedor(item = {}, user = {}) {
+  const docId = user?.docId || user?.proveedorId || '';
+  if (!docId) return false;
+  if (item.proveedorId === docId) return true;
+  if (docId === 'tienda-olivares-224' || user?.esTiendaPropia) {
+    const sku = String(item.skuPublicoFrp || item.codigo || '').toUpperCase();
+    const provNom = String(item.proveedor || item.proveedorNombre || '').toLowerCase();
+    if (
+      !item.proveedorId &&
+      !item.nodoAilooId &&
+      !sku.startsWith('FRP-SOL-') &&
+      !sku.startsWith('FRP-WSP-')
+    ) {
+      return true;
+    }
+    if (
+      item.origen === 'stock_propio' ||
+      sku.startsWith('FRP-OWN-') ||
+      sku.startsWith('FRP-OLI-') ||
+      sku.startsWith('FRP-PRO-') ||
+      provNom.includes('olivares') ||
+      provNom.includes('bodega propia')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Autoriza escritura sobre un ítem: el admin sobre cualquiera; un proveedor SOLO sobre
-// los suyos (proveedorId === su id). Cualquier otro rol queda fuera.
-// Devuelve el snapshot del ítem, o null si ya respondió con error.
+// los suyos (proveedorId === su id, o bodega propia si es tienda-olivares-224).
 async function autorizarEscrituraItem(req, res) {
   const rol = req.user?.rol;
   if (rol !== 'admin' && rol !== 'proveedor') {
@@ -99,23 +130,24 @@ async function autorizarEscrituraItem(req, res) {
     res.status(404).json({ success: false, error: 'Item no encontrado' });
     return null;
   }
-  if (rol === 'proveedor' && snap.data().proveedorId !== req.user.docId) {
+  if (rol === 'proveedor' && !itemPerteneceAUsuarioProveedor(snap.data(), req.user)) {
     res.status(403).json({ success: false, error: 'Sin permiso sobre este ítem' });
     return null;
   }
   return snap;
 }
 
-// Campos que un proveedor nunca puede fijar por su cuenta
-// (el precio de venta y "no vender online" los decide el taller, no el proveedor)
+// Campos que un proveedor externo nunca puede fijar por su cuenta
 const CAMPOS_PROTEGIDOS_PROVEEDOR = [
   'id', 'proveedorId', 'proveedor', 'stockReservado', 'createdAt', 'updatedAt',
   'precioVenta', 'ocultarEnTienda',
 ];
 
-// Lo que el taller cobra al cliente (precio de venta) es información interna del taller:
-// nunca se le devuelve a un proveedor, ni siquiera en sus propios ítems.
-function vistaParaProveedor(item) {
+// Si es la tienda propia (Enrique Olivares 224), ve también precioVenta; proveedores externos ven su costo.
+function vistaParaProveedor(item, user = null) {
+  if (user?.esTiendaPropia || user?.docId === 'tienda-olivares-224') {
+    return item;
+  }
   const { precioVenta, ...resto } = item;
   return resto;
 }
@@ -153,9 +185,11 @@ router.get('/', requireAuthOrLector, async (req, res, next) => {
           !String(i.skuPublicoFrp || '').toUpperCase().startsWith('FRP-GLB-')
       );
 
-    // Un proveedor solo puede ver sus propios repuestos; admin/mecánico ven todo.
+    // Un proveedor / tienda ERP solo puede ver sus propios repuestos; admin/visualizador/mecánico ven todo.
     if (req.user?.rol === 'proveedor') {
-      items = items.filter(i => i.proveedorId === req.user.docId).map(vistaParaProveedor);
+      items = items
+        .filter(i => itemPerteneceAUsuarioProveedor(i, req.user))
+        .map(i => vistaParaProveedor(i, req.user));
     }
 
     res.json({ success: true, data: items });
@@ -1378,11 +1412,11 @@ router.get('/:id', requireAuth, async (req, res, next) => {
     }
 
     const item = { id: snap.id, ...snap.data() };
-    if (req.user?.rol === 'proveedor' && item.proveedorId !== req.user.docId) {
+    if (req.user?.rol === 'proveedor' && !itemPerteneceAUsuarioProveedor(item, req.user)) {
       return res.status(403).json({ success: false, error: 'Sin permiso sobre este ítem' });
     }
 
-    res.json({ success: true, data: req.user?.rol === 'proveedor' ? vistaParaProveedor(item) : item });
+    res.json({ success: true, data: req.user?.rol === 'proveedor' ? vistaParaProveedor(item, req.user) : item });
   } catch (error) {
     next(error);
   }
@@ -1407,11 +1441,15 @@ router.post('/', requireAuth, async (req, res, next) => {
     // Un proveedor solo puede crear repuestos a su propio nombre — nunca confiar
     // en lo que mande el cliente para estos dos campos en ese caso.
     if (req.user?.rol === 'proveedor') {
+      const precioVentaManual = Number(rest.precioVenta) || 0;
       for (const c of CAMPOS_PROTEGIDOS_PROVEEDOR) delete rest[c];
       rest.proveedorId = req.user.docId;
-      rest.proveedor   = req.user.nombre;
-      // El precio de venta lo define el taller; por defecto sigue la regla costo × 1,3
-      rest.precioVenta = Math.round((Number(rest.precioCompra) || 0) * 1.3);
+      rest.proveedor   = req.user.proveedorNombre || req.user.nombre;
+      // Si es la Tienda Propia Enrique Olivares 224 y fijó un precio de venta, respetarlo; si no, costo × 1,3
+      rest.precioVenta =
+        (req.user.esTiendaPropia || req.user.docId === 'tienda-olivares-224') && precioVentaManual > 0
+          ? Math.round(precioVentaManual)
+          : Math.round((Number(rest.precioCompra) || 0) * 1.3);
       rest.ocultarEnTienda = false;
     } else if (rest.proveedor) {
       // Creado por el taller con un proveedor elegido por nombre: vincular al id real

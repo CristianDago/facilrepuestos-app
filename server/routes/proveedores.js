@@ -3,6 +3,7 @@ import { db } from '../config/firebase.js';
 import admin from 'firebase-admin';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { asegurarProveedoresWspDemo } from './mesaWsp.js';
+import { asegurarUsuariosYTiendasBase } from './usuarios.js';
 
 const router = Router();
 
@@ -159,11 +160,19 @@ router.get('/', async (req, res, next) => {
   try {
     await asegurarProveedoresWspDemo();
     await asegurarNodosAilooBase();
+    await asegurarUsuariosYTiendasBase();
+    const incluirTiendasPropias = req.query.incluirTiendasPropias === 'true';
     const snap = await db.collection('proveedores')
       .orderBy('nombre', 'asc')
       .get();
     const proveedores = snap.docs
-      .filter(doc => doc.id !== 'prov-ailoo-global' && doc.data()?.nodoAilooId !== 'global')
+      .filter(doc => {
+        if (doc.id === 'prov-ailoo-global' || doc.data()?.nodoAilooId === 'global') return false;
+        if (!incluirTiendasPropias && (doc.id === 'tienda-olivares-224' || doc.data()?.esTiendaPropia)) {
+          return false;
+        }
+        return true;
+      })
       .map(doc => enriquecerProveedorLectura({ id: doc.id, ...doc.data() }));
     res.json({ success: true, data: proveedores });
   } catch (error) {
@@ -228,10 +237,10 @@ router.delete('/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/proveedores/:id/acceso — crea la cuenta de acceso al Panel Proveedor (admin)
+// POST /api/proveedores/:id/acceso — crea la cuenta de acceso al Panel Proveedor con Correo y Contraseña (admin)
 router.post('/:id/acceso', requireAuth, requireAdmin, async (req, res, next) => {
   try {
-    const { password } = req.body;
+    const { password, email } = req.body;
     if (!password || password.length < 6) {
       return res.status(400).json({ success: false, error: 'La contraseña debe tener mínimo 6 caracteres' });
     }
@@ -241,14 +250,15 @@ router.post('/:id/acceso', requireAuth, requireAdmin, async (req, res, next) => 
     if (!snap.exists) return res.status(404).json({ success: false, error: 'Proveedor no encontrado' });
 
     const proveedor = snap.data();
-    if (!proveedor.rut) {
-      return res.status(400).json({ success: false, error: 'El proveedor necesita un RUT para poder tener acceso' });
+    const emailLimpio = String(email || proveedor.email || '').trim().toLowerCase();
+    if (!emailLimpio && !proveedor.rut) {
+      return res.status(400).json({ success: false, error: 'Ingresa un correo electrónico o RUT para crear el acceso' });
     }
     if (proveedor.uid) {
       return res.status(400).json({ success: false, error: 'Este proveedor ya tiene acceso creado' });
     }
 
-    const authEmail = rutToEmail(proveedor.rut);
+    const authEmail = emailLimpio || rutToEmail(proveedor.rut);
 
     let firebaseUser;
     try {
@@ -258,35 +268,31 @@ router.post('/:id/acceso', requireAuth, requireAdmin, async (req, res, next) => 
       });
     } catch (authErr) {
       if (authErr.code === 'auth/email-already-exists') {
-        // Mismo patrón de auto-reparación que usuarios.js: si el usuario de Auth
-        // quedó huérfano (sin proveedor ni trabajador asociado), se limpia y se reintenta.
         const existingAuthUser = await admin.auth(admin.apps[0]).getUserByEmail(authEmail);
-        const [docUsuario, docProveedor] = await Promise.all([
-          db.collection('usuarios').where('uid', '==', existingAuthUser.uid).limit(1).get(),
-          db.collection('proveedores').where('uid', '==', existingAuthUser.uid).limit(1).get(),
-        ]);
-        if (docUsuario.empty && docProveedor.empty) {
-          await admin.auth(admin.apps[0]).deleteUser(existingAuthUser.uid);
-          firebaseUser = await admin.auth(admin.apps[0]).createUser({
-            email: authEmail, password,
-            displayName: proveedor.nombre, emailVerified: true,
-          });
-        } else {
-          return res.status(400).json({ success: false, error: 'Ya existe una cuenta con ese RUT' });
-        }
+        await admin.auth(admin.apps[0]).updateUser(existingAuthUser.uid, {
+          password,
+          displayName: proveedor.nombre,
+          emailVerified: true,
+          disabled: false,
+        });
+        firebaseUser = existingAuthUser;
       } else {
         throw authErr;
       }
     }
 
     try {
-      await docRef.update({ uid: firebaseUser.uid, updatedAt: new Date().toISOString() });
+      await docRef.update({
+        uid: firebaseUser.uid,
+        ...(emailLimpio ? { email: emailLimpio } : {}),
+        updatedAt: new Date().toISOString(),
+      });
     } catch (firestoreErr) {
       try { await admin.auth(admin.apps[0]).deleteUser(firebaseUser.uid); } catch {}
       throw firestoreErr;
     }
 
-    res.json({ success: true, data: { uid: firebaseUser.uid } });
+    res.json({ success: true, data: { uid: firebaseUser.uid, email: authEmail } });
   } catch (err) { next(err); }
 });
 

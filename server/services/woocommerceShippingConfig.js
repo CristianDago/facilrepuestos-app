@@ -94,7 +94,10 @@ export async function sincronizarZonasDespachoWooCommerce() {
   if (zonaRM?.id) {
     await wcFetchShipping(`/shipping/zones/${zonaRM.id}/locations`, {
       method: 'PUT',
-      body: JSON.stringify([{ code: 'CL:RM', type: 'state' }]),
+      body: JSON.stringify([
+        { code: 'CL:CL-RM', type: 'state' },
+        { code: 'CL:RM', type: 'state' },
+      ]),
     });
 
     const metodosRMRes = await wcFetchShipping(`/shipping/zones/${zonaRM.id}/methods`);

@@ -1818,11 +1818,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
   if (fotoParaEscanear && !vehiculoFotoEfectivo && !lecturaFotoEfectiva) {
     const matchDataUri = String(fotoParaEscanear).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
     if (matchDataUri) {
+      const repuestoCtxActivo =
+        sesion?.carritoCotizado?.[sesion.carritoCotizado.length - 1]?.nombre ||
+        sesion?.repuestoPendienteContexto?.resumenRepuesto ||
+        '';
       const scanIa = await analizarMultimediaClienteAgente1({
         mensajeTexto: textoCliente || '',
         imagenBase64: matchDataUri[2],
         imagenMimeType: matchDataUri[1] || 'image/jpeg',
         vehiculoContexto: sesion?.vehiculoContexto || null,
+        repuestoContexto: repuestoCtxActivo,
       }).catch(() => null);
       if (scanIa) {
         vehiculoFotoEfectivo = scanIa.vehiculoExtraidoFoto || null;
@@ -2343,6 +2348,26 @@ export async function ejecutarCascadaAgenteOmnicanal({
       vehiculoActual: cambioDeVehiculoDetectado ? null : sesion.vehiculoContexto || null,
     }));
 
+  // Si ya había un vehículo en sesión y el cliente envía padrón o menciona año/motor/VIN sin cambiar de auto,
+  // enriquecer el vehículo en sesión con los nuevos datos extraídos (ej: año 2019, motor 2PX707, chasis LGJF1EE28KT351963)
+  if (!cambioDeVehiculoDetectado && sesion.vehiculoContexto && (vehiculoFotoEfectivo || vehiculoExplicitoEnTurno)) {
+    const baseV = sesion.vehiculoContexto;
+    const extraV = vehiculoFotoEfectivo || vehiculoExplicitoEnTurno || {};
+    vehiculo = {
+      ...baseV,
+      ...extraV,
+      marca: extraV.marca || baseV.marca,
+      modelo:
+        extraV.modelo && String(extraV.modelo).length >= String(baseV.modelo || '').length
+          ? extraV.modelo
+          : baseV.modelo || extraV.modelo,
+      anio: extraV.anio || baseV.anio || null,
+      motor: extraV.motor || baseV.motor || null,
+      vin: extraV.vin || baseV.vin || null,
+      patente: extraV.patente || baseV.patente || null,
+    };
+  }
+
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
@@ -2391,6 +2416,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         carritoCotizado: carritoActual,
         vehiculo,
         consultaCambioAnio: clasificacion.consultaCambioAnio || null,
+        lecturaImagenIa: lecturaFotoEfectiva || null,
+        vehiculoExtraidoFoto: vehiculoFotoEfectivo || null,
       });
     } else if (clasificacion.tipo === 'PIDIO_ENVIO_SIN_COMUNA') {
       accionTomadaConv = 'solicitud_comuna_para_envio';
@@ -3845,6 +3872,8 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       ejecutivoNombre = 'Ejecutivo FácilRepuestos',
       comunaCliente,
       filtrarSkuCarrito,
+      vehiculoContexto,
+      actualizarMensajesLectura,
     } = req.body || {};
 
     const docRef = db.collection(COLECCION_SESIONES_AGENTE).doc(id);
@@ -3907,6 +3936,20 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       }
     }
 
+    if (Array.isArray(actualizarMensajesLectura) && actualizarMensajesLectura.length > 0) {
+      mensajesCorregidos = mensajesCorregidos.map((m) => {
+        const patch = actualizarMensajesLectura.find(
+          (p) => (p.id && p.id === m.id) || (p.mediaIdMeta && p.mediaIdMeta === m.mediaIdMeta)
+        );
+        if (!patch) return m;
+        return {
+          ...m,
+          ...(patch.lecturaImagenIa !== undefined ? { lecturaImagenIa: patch.lecturaImagenIa } : {}),
+          ...(patch.texto !== undefined ? { texto: patch.texto } : {}),
+        };
+      });
+    }
+
     const camposActualizados = {
       controlHumanoActivo,
       controlHumanoPor: controlHumanoActivo ? String(ejecutivoNombre).trim() : null,
@@ -3914,6 +3957,7 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       mensajes: mensajesCorregidos,
       carritoCotizado: carritoCorregido,
       ...(comunaCliente !== undefined ? { comunaCliente } : {}),
+      ...(vehiculoContexto && typeof vehiculoContexto === 'object' ? { vehiculoContexto } : {}),
       updatedAt: now,
     };
 
@@ -5259,11 +5303,16 @@ export async function manejarWebhookPostMeta(req, res) {
         });
         if (imgDesc?.dataUri) {
           fotoUrlCliente = imgDesc.dataUri;
+          const repuestoCtxWsp =
+            sesion?.carritoCotizado?.[sesion.carritoCotizado.length - 1]?.nombre ||
+            sesion?.repuestoPendienteContexto?.resumenRepuesto ||
+            '';
           const analisisImgCli = await analizarMultimediaClienteAgente1({
             mensajeTexto: textoEntrante || '',
             imagenBase64: imgDesc.base64,
             imagenMimeType: imgDesc.mimeType || 'image/jpeg',
             vehiculoContexto: sesion?.vehiculoContexto || null,
+            repuestoContexto: repuestoCtxWsp,
           }).catch(() => null);
           if (analisisImgCli) {
             lecturaImagenIaCliente =

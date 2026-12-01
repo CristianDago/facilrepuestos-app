@@ -69,6 +69,9 @@ const EQUIVALENCIAS_MODELO_FAMILIA = {
   S3: ['S3', 'JS3'],
   JS4: ['JS4', 'S4'],
   S4: ['S4', 'JS4'],
+  S50: ['S50', 'JOYEAR'],
+  S500: ['S500', 'JOYEAR'],
+  JOYEAR: ['JOYEAR', 'S50', 'S500', 'X3'],
 };
 
 /**

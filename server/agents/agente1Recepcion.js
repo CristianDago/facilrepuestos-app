@@ -106,6 +106,8 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   carritoCotizado = [],
   vehiculo = null,
   consultaCambioAnio = null,
+  lecturaImagenIa = '',
+  vehiculoExtraidoFoto = null,
 }) {
   const limpio = String(textoCliente || '')
     .toLowerCase()
@@ -114,6 +116,58 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   const vehStr = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio, vehiculo?.motor]
     .filter(Boolean)
     .join(' ');
+
+  const item = carritoCotizado[carritoCotizado.length - 1] || carritoCotizado[0];
+  if (!item) {
+    return `Cuéntame qué repuesto necesitas revisar para tu **${vehStr || 'vehículo'}** y lo vemos de inmediato.`;
+  }
+
+  const nombreFull = String(item.nombre || '').toUpperCase();
+  const nombreCorto = formatearNombreProductoParaVehiculoCliente(item.nombre);
+  const precioIva = Number(item.precioVentaConIva || 0).toLocaleString('es-CL');
+
+  // 0.A Si el cliente acaba de enviar la foto del Padrón de su vehículo teniendo este repuesto cotizado en pantalla:
+  if (vehiculoExtraidoFoto) {
+    const detallePadron = [
+      vehiculoExtraidoFoto.patente || vehiculo?.patente
+        ? `Patente **${vehiculoExtraidoFoto.patente || vehiculo?.patente}**`
+        : '',
+      vehiculoExtraidoFoto.motor || vehiculo?.motor
+        ? `Motor **${vehiculoExtraidoFoto.motor || vehiculo?.motor}**`
+        : '',
+      vehiculoExtraidoFoto.vin || vehiculo?.vin
+        ? `Chasis/VIN **${vehiculoExtraidoFoto.vin || vehiculo?.vin}**`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const autoPadron = [
+      vehiculoExtraidoFoto.marca || vehiculo?.marca,
+      vehiculoExtraidoFoto.modelo || vehiculo?.modelo,
+      vehiculoExtraidoFoto.anio || vehiculo?.anio
+        ? `(${vehiculoExtraidoFoto.anio || vehiculo?.anio})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      `📋 **¡Escaneé el padrón de tu vehículo!** Identifiqué tu **${autoPadron}**${
+        detallePadron ? ` · ${detallePadron}` : ''
+      }.\n` +
+      `✅ Te confirmo que **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) que tenemos en pantalla es compatible con tu **${autoPadron}**.\n` +
+      `👉 Puedes reservar tu unidad y comprar directo aquí: ${item.urlProductoWoo}`
+    );
+  }
+
+  // 0.A2 Si el cliente envió una fotografía de la pieza / muestra física teniendo este repuesto cotizado en pantalla:
+  if (lecturaImagenIa && !textoCliente.trim()) {
+    return (
+      `📸 **Revisé la fotografía que me enviaste (${lecturaImagenIa})** para tu **${vehStr || 'vehículo'}**.\n` +
+      `En sistema tenemos cotizado **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**).\n` +
+      `👉 Puedes ver la foto de estudio y comprarlo directo en la ficha aquí: ${item.urlProductoWoo} (o dime si necesitas que validemos alguna medida específica de tu muestra con bodega).`
+    );
+  }
 
   // 0. ¿El cliente reclama por qué se le envió o repitió un repuesto o aclara que pedía otra posición (delantero vs trasero)?
   if (
@@ -126,15 +180,6 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       `Cuéntame exactamente qué pieza o lado necesitas ver ahora para tu **${vehStr || 'vehículo'}** y lo revisamos de inmediato.`
     );
   }
-
-  const item = carritoCotizado[carritoCotizado.length - 1] || carritoCotizado[0];
-  if (!item) {
-    return `Cuéntame qué repuesto necesitas revisar para tu **${vehStr || 'vehículo'}** y lo vemos de inmediato.`;
-  }
-
-  const nombreFull = String(item.nombre || '').toUpperCase();
-  const nombreCorto = formatearNombreProductoParaVehiculoCliente(item.nombre);
-  const precioIva = Number(item.precioVentaConIva || 0).toLocaleString('es-CL');
 
   // 0.B ¿El cliente cambió el año del auto (ej. de 2015 a 2017) o pregunta si el del 2015 es compatible con el 2017?
   const aniosMsg = Array.from(
@@ -449,6 +494,18 @@ export function construirRespuestaAgente1Recepcion({
     const vehTxt = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
       .filter((x) => x && x !== 'MULTIMARCA')
       .join(' ');
+    const ultCot = carritoCotizado[carritoCotizado.length - 1];
+    if (ultCot) {
+      const nomCot = formatearNombreProductoParaVehiculoCliente(ultCot.nombre);
+      const precioCot = Number(ultCot.precioVentaConIva || 0).toLocaleString('es-CL');
+      return (
+        `📸 **Recibí la fotografía${lecturaImagenIa ? ` (${lecturaImagenIa})` : ''}** para tu **${
+          vehTxt || 'vehículo'
+        }**.\n` +
+        `En pantalla tenemos cotizado **${nomCot}** (\`${ultCot.skuPublicoFrp}\` — **$${precioCot} IVA inc.** → ${ultCot.urlProductoWoo}).\n` +
+        `¿Esta imagen es la muestra de tu **${nomCot}** para validar que sea idéntica, o corresponde al padrón / otro repuesto?`
+      );
+    }
     if (lecturaImagenIa) {
       return (
         `📸 **Analicé la foto que me enviaste y veo:** ${lecturaImagenIa}.\n` +

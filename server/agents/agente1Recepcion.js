@@ -210,12 +210,28 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4. ¿Está confirmando explícitamente el modelo/motor de su auto o preguntando si le sirve/calza?
+  // 4. ¿Está confirmando explícitamente el modelo/motor/submodelo de su auto o preguntando si le sirve/calza?
   if (
-    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d)\b/.test(
+    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d|turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/.test(
       limpio
     )
   ) {
+    const matchSubversion = limpio.match(
+      /\b(turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/i
+    );
+    if (matchSubversion) {
+      const subVerUpper = matchSubversion[1].toUpperCase();
+      const modelosStr = JSON.stringify(item.modelosCompatibles || '').toUpperCase();
+      if (!nombreFull.includes(subVerUpper) && !modelosStr.includes(subVerUpper)) {
+        return (
+          `⚠️ En catálogo el **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) figura para **${
+            vehStr || 'el modelo estándar'
+          }** y no especifica explícitamente la versión **${subVerUpper}** en la ficha (entre versiones puede variar la medida o soporte).\n` +
+          `Para confirmarte 100% que le sirva a tu **${vehStr} ${subVerUpper}**, envíame la **patente o VIN** (o la medida de tu muestra) y lo validamos de inmediato.`
+        );
+      }
+    }
+
     return (
       `¡Sí, confirmado! ✅ El **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) es compatible con tu **${
         vehStr || 'vehículo'
@@ -225,12 +241,24 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   }
 
   // 5. Si el cliente escribió otra frase o consulta general mientras tenía este ítem en pantalla,
-  //    NO repetir como robot "¡Sí, confirmado! ✅ El ... es compatible": preguntarle de forma natural si tiene alguna duda sobre ese repuesto o si desea cotizar otra pieza/vehículo.
+  //    NO repetir como robot "¡Sí, confirmado! ✅ El ... es compatible": mostrar todos los ítems activos del carrito y preguntarle en qué ayudarle.
+  const resumenItemsCarrito =
+    carritoCotizado.length > 1
+      ? carritoCotizado
+          .map(
+            (c) =>
+              `**${formatearNombreProductoParaVehiculoCliente(c.nombre)}** (\`${c.skuPublicoFrp}\` — **$${Number(
+                c.precioVentaConIva || 0
+              ).toLocaleString('es-CL')} IVA inc.**)`
+          )
+          .join(' y ')
+      : `**${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**)`;
+
   return (
-    `Tengo en pantalla tu cotización de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**)${
+    `Tengo en pantalla tu cotización de ${resumenItemsCarrito}${
       vehStr ? ` para **${vehStr}**` : ''
     }.\n` +
-    `¿Tienes alguna consulta sobre este repuesto o prefieres que coticemos otra pieza o un vehículo nuevo?`
+    `¿Tienes alguna consulta sobre ${carritoCotizado.length > 1 ? 'estos repuestos' : 'este repuesto'} (o necesitas calcular el envío a tu comuna) o prefieres cotizar otra pieza?`
   );
 }
 

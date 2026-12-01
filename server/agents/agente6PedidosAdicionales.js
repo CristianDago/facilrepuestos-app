@@ -56,6 +56,19 @@ export function fusionarPedidoAdicionalEnCarrito({
   };
 
   const skusPrevios = new Set(prev.map((p) => p.skuPublicoFrp));
+  const todosYaEstabanEnCarrito = nuevos.every((n) => skusPrevios.has(n.skuPublicoFrp));
+
+  // Si el cliente tenía múltiples productos en su carrito (ej. Balatas + Tambor) y vuelve a mencionar uno de los mismos SKUs
+  // sin pedir descartar el resto, conservar el carrito completo para no borrarle los demás ítems cotizados.
+  if (todosYaEstabanEnCarrito && prev.length > 1) {
+    return {
+      esPedidoAdicional: false,
+      carritoConsolidado: prev.map((c) => ({ ...c, cantidad: c.cantidad || 1 })),
+      itemsPreviosConservados: prev.length,
+      itemsNuevosAgregados: 0,
+    };
+  }
+
   const familiasPrevias = new Set(prev.map((p) => extraerFamiliaPieza(p)).filter(Boolean));
   const sonSkusDistintos = nuevos.some((n) => !skusPrevios.has(n.skuPublicoFrp));
   const sonFamiliasPiezaDistintas = nuevos.some((n) => {

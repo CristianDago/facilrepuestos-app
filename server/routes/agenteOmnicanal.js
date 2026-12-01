@@ -2282,10 +2282,24 @@ export async function ejecutarCascadaAgenteOmnicanal({
       const prom = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
       });
-      hechoBase =
-        carritoActual.length > 0
-          ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
-          : `${prom.resumenReglasCliente}`;
+      const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
+        textoBruto
+      );
+      if (preguntaPorEnvio) {
+        hechoBase =
+          `🚚 **Tiempos de envío y despacho:**\n` +
+          `• **Santiago (RM):** Despacho rápido en **24 a 48 hrs hábiles** (${prom.textoDespachoSantiago}).\n` +
+          `• **Regiones:** Despachamos en **24 hrs hábiles** desde bodega y el transporte (Starken / Chilexpress / Blue Express) demora **1 a 3 días hábiles** según tu ciudad.\n` +
+          (carritoActual.length > 0
+            ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
+            : '\n') +
+          `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor exacto ahora mismo?`;
+      } else {
+        hechoBase =
+          carritoActual.length > 0
+            ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
+            : `${prom.resumenReglasCliente}`;
+      }
     } else if (clasificacion.tipo === 'CONSULTA_SUCURSAL') {
       accionTomadaConv = 'consulta_sucursal';
       const promSuc = calcularPromesaRetiroYDespacho({

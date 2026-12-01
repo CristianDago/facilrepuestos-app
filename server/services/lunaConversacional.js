@@ -586,10 +586,10 @@ export function clasificarIntencionConversacional({
     return { tipo: 'PIDIO_ENVIO_SIN_COMUNA' };
   }
 
-  // 7. Consulta específica sobre reglas/tiempos de retiro o despacho (debe evaluarse antes del signo '?' genérico)
+  // 7. Consulta específica sobre reglas/tiempos/valores de retiro, envío o despacho (debe evaluarse antes del signo '?' genérico)
   if (
     !tienePiezaEnMensaje &&
-    /\b(CUANDO\s+PUEDO\s+RETIRAR|A\s+QUE\s+HORA\s+PUEDO\s+RETIRAR|PUEDO\s+RETIRAR\s+HOY|CUANTO\s+DEMORA\s+EL\s+RETIRO|CUANTO\s+TARDA\s+EL\s+RETIRO|COMO\s+FUNCIONA\s+EL\s+RETIRO|TIENEN\s+RETIRO|DONDE\s+RETIRO|PUEDO\s+IR\s+A\s+RETIRAR|CUANTO\s+DEMORA\s+EL\s+DESPACHO|CUANTO\s+TARDA\s+EL\s+DESPACHO|DESPACHAN\s+HOY|TIENEN\s+DELIVERY|PARA\s+RETIRO|QUIERO\s+RETIRAR)\b/.test(
+    /\b(CUANDO\s+PUEDO\s+RETIRAR|A\s+QUE\s+HORA\s+PUEDO\s+RETIRAR|PUEDO\s+RETIRAR\s+HOY|CUANTO\s+(?:SE\s+)?(?:DEMORA|TARDA)\s+(?:EL\s+)?(?:RETIRO|DESPACHO|ENVIO|DELIVERY)|CUANTO\s+(?:DEMORA|TARDA)\s+EN\s+LLEGAR|CUANDO\s+LLEGA|COMO\s+FUNCIONA\s+EL\s+(?:RETIRO|DESPACHO|ENVIO)|TIENEN\s+(?:RETIRO|DESPACHO|ENVIO|DELIVERY)|HACEN\s+(?:ENVIO|ENVIOS|DESPACHO|DESPACHOS)|DONDE\s+RETIRO|PUEDO\s+IR\s+A\s+RETIRAR|DESPACHAN\s+HOY|ENVIAN\s+HOY|CUANTO\s+(?:SALE|VALE|CUESTA)\s+EL\s+(?:ENVIO|DESPACHO)|VALOR\s+DEL?\s+(?:ENVIO|DESPACHO)|PRECIO\s+DEL?\s+(?:ENVIO|DESPACHO)|PARA\s+RETIRO|QUIERO\s+RETIRAR)\b/.test(
       limpio
     )
   ) {

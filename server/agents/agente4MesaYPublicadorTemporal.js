@@ -935,15 +935,16 @@ Vehículo actual en contexto de la conversación: ${ctxVehStr}.
 INSTRUCCIONES DE EXTRACCIÓN:
 1. SI HAY UN AUDIO DE VOZ:
    - Transcribe exactamente todo lo que dice el cliente en "transcripcionAudio".
-   - Presta especial atención a nombres de repuestos (pastillas, discos, parachoque, óptico, foco, neblinero, ménsulas, bandeja, amortiguador, kit de embrague, bomba de agua, termostato, culata, motor, etc.), marcas/modelos (JAC, Chery, Changan, BYD, Great Wall, DFM, DFSK, Foton, Maxus, Hyundai, Kia, Toyota, etc.) y patentes chilenas de 6 caracteres (ej. RHYC28, FRTB68).
+   - Presta especial atención a nombres de repuestos (pastillas, discos, parachoque, óptico, foco, neblinero, ménsulas, bandeja, amortiguador, kit de embrague, bomba de agua, termostato, culata, múltiple de escape, motor, etc.), marcas/modelos (JAC, Chery, Changan, BYD, Great Wall, DFM, DFSK, Lifan, GAC, Foton, Maxus, Hyundai, Kia, Toyota, etc.) y patentes chilenas de 6 caracteres (ej. RHYC28, TVXL19).
 2. SI HAY UNA IMAGEN / FOTOGRAFÍA:
-   - A) Si es foto de una placa patente, padrón, certificado de inscripción, permiso de circulación o VIN:
-        Extrae en "patenteDetectada" la patente chilena (6 letras/números sin guiones, ej. "RHYC28"), en "vinDetectado" el chasis/VIN de 17 caracteres si aparece, y en "marcaVehiculo", "modeloVehiculo", "anioVehiculo", "motorVehiculo" los datos del vehículo.
+   - A) Si es foto de una placa patente, padrón (Certificado de Inscripción R.V.M.), permiso de circulación o VIN:
+        Extrae en "patenteDetectada" la patente chilena de 6 caracteres SIN el dígito verificador después del guion (ej. si dice "TVXL19-1", pon "TVXL19"), en "vinDetectado" el chasis/VIN de 17 caracteres (ej. "LVZBN2171RAA28292"), y en "marcaVehiculo", "modeloVehiculo", "anioVehiculo", "motorVehiculo" todos los datos del vehículo que aparezcan en el documento.
+        Además, pon SIEMPRE en "descripcionVisual" un resumen claro de lo leído en el documento (ej. "Padrón / Certificado de Inscripción: DFSK REFRITRUCK C31 1.5 año 2025, Patente TVXL19, Motor DK15C, VIN LVZBN2171RAA28292").
    - B) Si es foto de un repuesto automotriz, pieza física, muestra, caja o etiqueta:
-        Identifica en "repuestoDetectado" el nombre estándar del repuesto en español chileno (ej. "PASTILLAS DE FRENO", "PARACHOQUE DELANTERO", "PARACHOQUE TRASERO", "OPTICO DELANTERO", "NEBLINERO", "MENSULA PARACHOQUE", "BASE TERMOSTATO", "BOMBA DE AGUA", "KIT DE EMBRAGUE", "AMORTIGUADOR", "BANDEJA", "RADIADOR", "PORTALON", etc.).
+        Identifica en "repuestoDetectado" el nombre estándar del repuesto en español chileno (ej. "PASTILLAS DE FRENO", "PARACHOQUE DELANTERO", "PARACHOQUE TRASERO", "OPTICO DELANTERO", "NEBLINERO", "MENSULA PARACHOQUE", "BASE TERMOSTATO", "BOMBA DE AGUA", "KIT DE EMBRAGUE", "AMORTIGUADOR", "BANDEJA", "RADIADOR", "MULTIPLE DE ESCAPE", "PORTALON", etc.).
         Si se ve algún código OEM o número de parte impreso en la pieza o caja, ponlo en "codigoOemDetectado".
-        Describe brevemente lo que se ve en "descripcionVisual".
-3. Construye en "textoSintetizadoBusqueda" una frase corta y limpia que combine lo que el cliente pidió en el audio o mostró en la foto (ej. "PASTILLAS DE FRENO BYD 2025" o "PARACHOQUE DELANTERO JAC JS2 RHYC28"), para que el buscador de catálogo lo encuentre de inmediato.
+        Describe SIEMPRE en "descripcionVisual" qué pieza o etiqueta estás viendo en la foto para poder confirmarlo con el cliente.
+3. Construye en "textoSintetizadoBusqueda" una frase corta y limpia que combine lo que el cliente pidió en el audio o mostró en la foto (ej. "DFSK REFRITRUCK C31 1.5 2025 TVXL19" o "PASTILLAS DE FRENO BYD 2025"), para que el buscador de catálogo lo encuentre de inmediato.
 
 Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
 {
@@ -983,58 +984,189 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
         `Analiza el contenido multimedia del cliente y devuelve el JSON.`,
     });
 
-    let resp = null;
-    for (const modId of modelosIntento) {
-      const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/${modId}:generateContent`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
+    let parsed = null;
+
+    // 1) Si existe GEMINI_API_KEY directa en variables de entorno, probar primero Google AI Studio API
+    if (process.env.GEMINI_API_KEY) {
       try {
-        const intento = await fetch(url, {
+        const rApi = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: userParts }],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 1024,
+                responseMimeType: 'application/json',
+              },
+            }),
+          }
+        );
+        if (rApi.ok) {
+          const dApi = await rApi.json();
+          const txtApi = (dApi?.candidates?.[0]?.content?.parts || [])
+            .filter((p) => !p.thought && p.text)
+            .map((p) => p.text)
+            .join('')
+            .trim();
+          if (txtApi) {
+            const mObj = txtApi.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').match(/\{[\s\S]*\}/);
+            if (mObj) parsed = JSON.parse(mObj[0]);
+          }
+        }
+      } catch {
+        // continuar a Vertex AI
+      }
+    }
+
+    // 2) Probar Vertex AI (en facilrepuestos-prod y soluparts-mostrador-prod, ubicaciones global y us-central1)
+    if (!parsed && accessToken) {
+      const proyectosVertex = Array.from(new Set([GCP_PROJECT, 'soluparts-mostrador-prod']));
+      const ubicacionesVertex = ['global', 'us-central1'];
+      let resp = null;
+
+      for (const proj of proyectosVertex) {
+        if (resp && resp.ok) break;
+        for (const loc of ubicacionesVertex) {
+          if (resp && resp.ok) break;
+          const host =
+            loc === 'global'
+              ? 'https://aiplatform.googleapis.com'
+              : `https://${loc}-aiplatform.googleapis.com`;
+          for (const modId of modelosIntento) {
+            const url = `${host}/v1/projects/${proj}/locations/${loc}/publishers/google/models/${modId}:generateContent`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 9000);
+            const genConfig = {
+              temperature: 0.1,
+              maxOutputTokens: 1024,
+              responseMimeType: 'application/json',
+            };
+            if (modId.includes('2.5')) {
+              genConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
+            try {
+              const intento = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  systemInstruction: { parts: [{ text: systemPrompt }] },
+                  contents: [{ role: 'user', parts: userParts }],
+                  generationConfig: genConfig,
+                }),
+                signal: controller.signal,
+              });
+              clearTimeout(timeoutId);
+              if (intento.ok) {
+                resp = intento;
+                break;
+              }
+            } catch {
+              clearTimeout(timeoutId);
+            }
+          }
+        }
+      }
+
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        const rawText = (data?.candidates?.[0]?.content?.parts || [])
+          .filter((p) => !p.thought && p.text)
+          .map((p) => p.text)
+          .join('')
+          .trim();
+        if (rawText) {
+          const jsonLimpio = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+          const matchJsonObj = jsonLimpio.match(/\{[\s\S]*\}/);
+          parsed = JSON.parse(matchJsonObj ? matchJsonObj[0] : jsonLimpio);
+        }
+      }
+    }
+
+    // 3) Fallback OCR con Google Cloud Vision API para fotos de Padrón (Certificado de Inscripción), Patentes o Etiquetas OEM
+    if (!parsed && mediaImagen?.base64 && accessToken) {
+      try {
+        const rVision = await fetch('https://vision.googleapis.com/v1/images:annotate', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: userParts }],
-            generationConfig: {
-              temperature: 0.1,
-              maxOutputTokens: 1024,
-              responseMimeType: 'application/json',
-              thinkingConfig: { thinkingBudget: 0 },
-            },
+            requests: [
+              {
+                image: { content: mediaImagen.base64 },
+                features: [
+                  { type: 'DOCUMENT_TEXT_DETECTION', maxResults: 1 },
+                  { type: 'LABEL_DETECTION', maxResults: 5 },
+                ],
+              },
+            ],
           }),
-          signal: controller.signal,
         });
-        clearTimeout(timeoutId);
-        if (intento.ok) {
-          resp = intento;
-          break;
+        if (rVision.ok) {
+          const dVision = await rVision.json();
+          const textoOcr = String(
+            dVision?.responses?.[0]?.fullTextAnnotation?.text ||
+              dVision?.responses?.[0]?.textAnnotations?.[0]?.description ||
+              ''
+          ).trim();
+          if (textoOcr) {
+            const upperOcr = textoOcr.toUpperCase();
+            const mPpu =
+              upperOcr.match(/PPU\s*[:.]?\s*([A-Z]{4}[-\s]?\d{2}|[A-Z]{2}[-\s]?\d{4})/) ||
+              upperOcr.match(/\b([B-DF-HJ-NP-TV-Z]{4}\d{2})(?:-[0-9K])?\b/);
+            const mMarca = upperOcr.match(/MARCA\s*[:.]?\s*([A-Z0-9\s-]+?)(?:\r?\n|MODELO)/);
+            const mModelo = upperOcr.match(/MODELO\s*[:.]?\s*([A-Z0-9.\s-]+?)(?:\r?\n|NRO|AÑO|ANIO|COLOR)/);
+            const mAnio = upperOcr.match(/A[ÑN]O\s*[:.]?\s*(199\d|20[0-2]\d)/);
+            const mMotor = upperOcr.match(/MOTOR\s*[:.]?\s*([A-Z0-9.\s-]+?)(?:\r?\n|NRO|CHASIS)/);
+            const mVin = upperOcr.match(/\b([A-HJ-NPR-Z0-9]{17})\b/);
+            parsed = {
+              transcripcionAudio: '',
+              repuestoDetectado: '',
+              codigoOemDetectado: '',
+              patenteDetectada: mPpu ? mPpu[1] : '',
+              vinDetectado: mVin ? mVin[1] : '',
+              marcaVehiculo: mMarca ? mMarca[1].trim() : '',
+              modeloVehiculo: mModelo ? mModelo[1].trim() : '',
+              anioVehiculo: mAnio ? mAnio[1].trim() : '',
+              motorVehiculo: mMotor ? mMotor[1].trim() : '',
+              descripcionVisual: textoOcr.replace(/\s+/g, ' ').slice(0, 180),
+              textoSintetizadoBusqueda: '',
+            };
+          }
         }
       } catch {
-        clearTimeout(timeoutId);
+        // continuar
       }
     }
 
-    if (!resp || !resp.ok) return null;
-    const data = await resp.json();
-    const rawText = (data?.candidates?.[0]?.content?.parts || [])
-      .filter((p) => !p.thought && p.text)
-      .map((p) => p.text)
-      .join('')
-      .trim();
-    if (!rawText) return null;
-
-    const jsonLimpio = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    const parsed = JSON.parse(jsonLimpio);
+    if (!parsed) return null;
 
     const transcripcionAudio = String(parsed.transcripcionAudio || '').trim();
     const repuestoDetectado = String(parsed.repuestoDetectado || '').trim().toUpperCase();
     const codigoOemDetectado = String(parsed.codigoOemDetectado || '').trim().toUpperCase();
-    const patenteDetectada = String(parsed.patenteDetectada || '')
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
+
+    // Extraer patente chilena de 6 caracteres quitando el dígito verificador de padrón si viene como "TVXL19-1" o "TVXL191"
+    const rawPatente = String(parsed.patenteDetectada || '').toUpperCase().trim();
+    const matchPatente6 = rawPatente
+      .replace(/-[0-9K]\b/i, '')
+      .match(/\b([B-DF-HJ-NP-TV-Z]{4}[-\s·]?\d{2}|[A-Z]{2}[-\s·]?\d{4})\b/);
+    const patenteSinSimbolos = rawPatente.replace(/-[0-9K]$/i, '').replace(/[^A-Z0-9]/g, '');
+    const patenteDetectada = matchPatente6
+      ? matchPatente6[1].replace(/[^A-Z0-9]/g, '')
+      : patenteSinSimbolos.length === 6
+      ? patenteSinSimbolos
+      : patenteSinSimbolos.length === 7 && /^[A-Z]{4}\d{3}$/.test(patenteSinSimbolos)
+      ? patenteSinSimbolos.slice(0, 6)
+      : '';
+
     const vinDetectado = String(parsed.vinDetectado || '')
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
@@ -1042,13 +1174,40 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
     const modeloVehiculo = String(parsed.modeloVehiculo || '').trim().toUpperCase();
     const anioVehiculo = String(parsed.anioVehiculo || '').replace(/\D/g, '').slice(0, 4);
     const motorVehiculo = String(parsed.motorVehiculo || '').trim().toUpperCase();
-    const descripcionVisual = String(parsed.descripcionVisual || '').trim();
+
+    const esDocumentoVehiculo = Boolean(
+      marcaVehiculo || modeloVehiculo || patenteDetectada || vinDetectado.length === 17
+    );
+    const descripcionFallbackDoc = esDocumentoVehiculo
+      ? `Documento / Padrón: ${[marcaVehiculo, modeloVehiculo, anioVehiculo]
+          .filter(Boolean)
+          .join(' ')}${patenteDetectada ? ` · Patente ${patenteDetectada}` : ''}${
+          motorVehiculo ? ` · Motor ${motorVehiculo}` : ''
+        }${vinDetectado.length === 17 ? ` · VIN ${vinDetectado}` : ''}`.trim()
+      : '';
+    const descripcionVisual =
+      String(parsed.descripcionVisual || '').trim() ||
+      descripcionFallbackDoc ||
+      repuestoDetectado ||
+      '';
+
+    const vehiculoExtraidoFoto = esDocumentoVehiculo
+      ? {
+          patente: patenteDetectada || '',
+          marca: marcaVehiculo || 'MULTIMARCA',
+          modelo: modeloVehiculo || '',
+          anio: Number(anioVehiculo) || null,
+          motor: motorVehiculo || '',
+          vin: vinDetectado.length === 17 ? vinDetectado : '',
+          fuente: 'escaner_padron_ia',
+        }
+      : null;
 
     const partesBusqueda = [
       transcripcionAudio,
       repuestoDetectado,
       codigoOemDetectado,
-      patenteDetectada.length === 6 ? patenteDetectada : '',
+      patenteDetectada,
       marcaVehiculo,
       modeloVehiculo,
       anioVehiculo,
@@ -1062,7 +1221,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
       transcripcionAudio,
       repuestoDetectado,
       codigoOemDetectado,
-      patenteDetectada: patenteDetectada.length === 6 ? patenteDetectada : '',
+      patenteDetectada,
       vinDetectado: vinDetectado.length === 17 ? vinDetectado : '',
       marcaVehiculo,
       modeloVehiculo,
@@ -1070,6 +1229,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
       motorVehiculo,
       descripcionVisual,
       textoSintetizadoBusqueda,
+      vehiculoExtraidoFoto,
     };
   } catch (err) {
     console.warn('[Agente1 Multimodal Cliente] Aviso analizando foto/audio de cliente:', err.message);

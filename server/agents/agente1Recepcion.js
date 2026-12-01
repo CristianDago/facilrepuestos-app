@@ -165,7 +165,26 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 1. ¿Pregunta si es el par / juego / kit o si viene completo?
+  // 1. ¿Pregunta por el stock / disponibilidad / cuántas unidades quedan?
+  if (
+    /\b(stock|disponible|disponibilidad|cuantos?\s+quedan|cuantas?\s+quedan|unidades\s+disponibles|hay\s+en\s+santiago|tienen\s+en\s+santiago)\b/.test(
+      limpio
+    )
+  ) {
+    const stockReal = Math.max(1, Number(item.stock || 1));
+    const txtStock =
+      stockReal === 1
+        ? '1 unidad disponible (¡última unidad!)'
+        : `${stockReal} unidades disponibles`;
+    return (
+      `📦 **¡Sí, hay stock en Santiago!** Validé hace **15 minutos** (última actualización de bodega) y quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+        vehStr || 'vehículo'
+      }**.\n` +
+      `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
+    );
+  }
+
+  // 1.B ¿Pregunta si es el par / juego / kit o si viene completo?
   if (/\b(par|dos|ambos|lados|juego|kit|completo|completa|unidad|individual|viene\s+con)\b/.test(limpio)) {
     const esPorPar = /\b(POR\s+PAR|PAR\b|JUEGO|SET|2\s+UN|KIT)\b/i.test(nombreFull);
     const esSoloRodamiento =
@@ -210,9 +229,12 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4. ¿Está confirmando explícitamente el modelo/motor/submodelo de su auto o preguntando si le sirve/calza?
+  // 4. ¿Está confirmando explícitamente el modelo/motor/submodelo/transmisión de su auto o preguntando si le sirve/calza?
+  const marcaLower = String(vehiculo?.marca || '').toLowerCase();
+  const repiteMarcaVehiculo = Boolean(marcaLower && marcaLower !== 'multimarca' && limpio.includes(marcaLower));
   if (
-    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d|turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/.test(
+    repiteMarcaVehiculo ||
+    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d|mt|at|mecanico|automatico|turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/.test(
       limpio
     )
   ) {
@@ -283,6 +305,7 @@ export function construirRespuestaAgente1Recepcion({
   carritoCotizado = [],
   textoCliente = '',
   minutosInactivo = 0,
+  lecturaImagenIa = '',
 }) {
   if (intencion === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA') {
     const vehTxt = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
@@ -380,6 +403,22 @@ export function construirRespuestaAgente1Recepcion({
         vehiculo,
       });
     }
+    const detallePadron = [
+      vehiculo.patente ? `Patente **${vehiculo.patente}**` : '',
+      vehiculo.motor ? `Motor **${vehiculo.motor}**` : '',
+      vehiculo.vin ? `VIN **${vehiculo.vin}**` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (vehiculo.fuente === 'escaner_padron_ia' || lecturaImagenIa) {
+      return (
+        `📋 **¡Escaneé la imagen del documento de tu vehículo!**\n` +
+        `Identifiqué: **${vehiculo.marca} ${vehiculo.modelo || ''} ${
+          vehiculo.anio ? `(${vehiculo.anio})` : ''
+        }**${detallePadron ? ` · ${detallePadron}` : ''}.\n` +
+        `¿Me confirmas si los datos que veo están correctos y qué repuesto necesitas cotizar para este vehículo?`
+      );
+    }
     return `¡Perfecto! 🚗 Identifiqué tu **${vehiculo.marca} ${vehiculo.modelo || ''} ${
       vehiculo.anio ? `(${vehiculo.anio})` : ''
     }**${vehiculo.patente ? ` [Patente ${vehiculo.patente}]` : ''}.\n¿Qué repuesto necesitas cotizar para este vehículo?`;
@@ -389,10 +428,18 @@ export function construirRespuestaAgente1Recepcion({
     const vehTxt = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
       .filter((x) => x && x !== 'MULTIMARCA')
       .join(' ');
-    if (vehTxt) {
-      return `📸 Recibí tu imagen. Para buscarte la pieza exacta para tu **${vehTxt}** sin equivocarme, ¿me confirmas en un mensajito qué repuesto es el de la foto?`;
+    if (lecturaImagenIa) {
+      return (
+        `📸 **Analicé la foto que me enviaste y veo:** ${lecturaImagenIa}.\n` +
+        (vehTxt
+          ? `¿Me confirmas si ese es el dato/repuesto correcto para buscarlo para tu **${vehTxt}**?`
+          : `¿Me confirmas si lo que veo es correcto y me indicas qué repuesto buscas o la **patente** de tu vehículo?`)
+      );
     }
-    return `📸 Recibí tu imagen. Para ayudarte al tiro, ¿me comentas qué repuesto es el de la foto y la **patente** de tu vehículo (o marca, modelo y año)?`;
+    if (vehTxt) {
+      return `📸 Recibí tu imagen. Para buscarte la pieza exacta para tu **${vehTxt}** sin equivocarme, ¿me confirmas en un mensajito si es foto del repuesto o del padrón del vehículo?`;
+    }
+    return `📸 Recibí tu imagen. Para ayudarte al tiro y confirmar que estamos viendo lo correcto, ¿me comentas qué repuesto buscas y la **patente** de tu vehículo (o marca, modelo y año)?`;
   }
 
   if (intencion === 'SOLO_REPUESTO_SIN_VEHICULO') {

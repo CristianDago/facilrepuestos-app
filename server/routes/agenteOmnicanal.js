@@ -764,6 +764,18 @@ const MODELOS_A_MARCA = {
   C32: 'DFSK',
   C35: 'DFSK',
   C37: 'DFSK',
+  REFRITRUCK: 'DFSK',
+  '620': 'LIFAN',
+  '320': 'LIFAN',
+  '520': 'LIFAN',
+  X60: 'LIFAN',
+  X50: 'LIFAN',
+  FOISON: 'LIFAN',
+  GS3: 'GAC',
+  GS4: 'GAC',
+  GS8: 'GAC',
+  EMKOO: 'GAC',
+  EMZOOM: 'GAC',
   H220: 'BRILLIANCE',
   H230: 'BRILLIANCE',
   V3: 'BRILLIANCE',
@@ -1082,6 +1094,16 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
   }
 
   for (const [mod, marcaAsoc] of Object.entries(MODELOS_A_MARCA)) {
+    // Evitar confundir el repuesto "múltiple de escape" / "tubo de escape" / "línea de escape" con el modelo "FORD ESCAPE"
+    if (
+      mod === 'ESCAPE' &&
+      !/\bFORD\b/i.test(upper) &&
+      /\b(MULTIPLE|TUBO|LINEA|EMPAQUETADURA|VALVULA|SILENCIADOR|CATALITICO|FLEXIBLE|COLA|GOMA|SOPORTE|SISTEMA|MANIFOLD|SENSOR)\s+(?:DE\s+|DEL\s+)?ESCAPE\b/i.test(
+        upper
+      )
+    ) {
+      continue;
+    }
     const regexMod = new RegExp(`\\b${mod}\\b`, 'i');
     if (regexMod.test(upper)) {
       modelo = mod;
@@ -1689,9 +1711,50 @@ export async function ejecutarCascadaAgenteOmnicanal({
   transcripcionAudio = '',
   fotoUrl = '',
   patenteForzada = '',
+  vehiculoExtraidoFoto = null,
+  lecturaImagenIa = '',
   modoForzado = 'auto', // 'auto' | 'forzar_escalamiento' | 'forzar_mesa_wsp'
 }) {
   await asegurarDatosInicialesAgente();
+
+  // Si el cliente envió una foto en este turno (o escribe "ahí sale la descripción del modelo" refiriéndose a una foto reciente)
+  // y aún no viene escaneada, invocar en caliente al lector multimodal Agente 1 (Gemini Vision + Cloud Vision OCR)
+  let vehiculoFotoEfectivo = vehiculoExtraidoFoto || null;
+  let lecturaFotoEfectiva = String(lecturaImagenIa || '').trim();
+  let patenteFotoEfectiva = String(patenteForzada || '').trim();
+  let textoExtraidoFoto = '';
+
+  const refiereAFotoPrevia =
+    !fotoUrl &&
+    /\b(AHI\s+SALE|EN\s+LA\s+FOTO|MIRA\s+LA\s+FOTO|DESCRIPCION\s+DEL\s+MODELO|PADRON|IMAGEN)\b/i.test(
+      String(textoCliente || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    );
+  const msgFotoReciente = refiereAFotoPrevia
+    ? [...(sesion.mensajes || [])]
+        .reverse()
+        .find((m) => m.autor === 'cliente' && m.fotoUrl && m.fotoUrl.startsWith('data:image/'))
+    : null;
+  const fotoParaEscanear = fotoUrl || msgFotoReciente?.fotoUrl || '';
+
+  if (fotoParaEscanear && !vehiculoFotoEfectivo && !lecturaFotoEfectiva) {
+    const matchDataUri = String(fotoParaEscanear).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (matchDataUri) {
+      const scanIa = await analizarMultimediaClienteAgente1({
+        mensajeTexto: textoCliente || '',
+        imagenBase64: matchDataUri[2],
+        imagenMimeType: matchDataUri[1] || 'image/jpeg',
+        vehiculoContexto: sesion?.vehiculoContexto || null,
+      }).catch(() => null);
+      if (scanIa) {
+        vehiculoFotoEfectivo = scanIa.vehiculoExtraidoFoto || null;
+        lecturaFotoEfectiva = scanIa.descripcionVisual || scanIa.repuestoDetectado || '';
+        patenteFotoEfectiva = patenteFotoEfectiva || scanIa.patenteDetectada || '';
+        textoExtraidoFoto = scanIa.textoSintetizadoBusqueda || '';
+      }
+    }
+  }
   const limpiarMarcadorAdjunto = (str = '') =>
     String(str || '')
       .replace(/\[Adjunto enviado por WhatsApp\]/gi, '')
@@ -1701,10 +1764,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
   const textoClienteLimpio = limpiarMarcadorAdjunto(textoCliente);
   const transcripcionLimpia = limpiarMarcadorAdjunto(transcripcionAudio);
-  const textoBruto =
+  const textoBrutoBase =
     textoClienteLimpio && transcripcionLimpia && textoClienteLimpio !== transcripcionLimpia
       ? `${textoClienteLimpio} ${transcripcionLimpia}`.trim()
       : textoClienteLimpio || transcripcionLimpia;
+  const textoBruto =
+    textoBrutoBase && textoExtraidoFoto && !textoBrutoBase.includes(textoExtraidoFoto)
+      ? `${textoBrutoBase} ${textoExtraidoFoto}`.trim()
+      : textoBrutoBase || textoExtraidoFoto;
   const textoCombinado = normalizarTextoAutomotriz(textoBruto);
 
   // ─── PASO 0.A: REVISAR SI PROVEEDORES YA RESPONDIERON EN VIVO ──────────────
@@ -2085,31 +2152,47 @@ export async function ejecutarCascadaAgenteOmnicanal({
     };
   }
 
-  // ─── PASO 1: IDENTIFICAR VEHÍCULO POR PATENTE, VIN O TEXTO NORMALIZADO ─────
-  const vehiculoExplicitoEnTurno = await resolverVehiculoOmnicanal({
-    patenteInput: patenteForzada,
-    textoMensaje: textoCombinado,
-    vehiculoActual: null,
-  });
+  // ─── PASO 1: IDENTIFICAR VEHÍCULO POR PATENTE, PADRÓN IA, VIN O TEXTO NORMALIZADO ─────
+  const vehiculoExplicitoEnTurno =
+    vehiculoFotoEfectivo ||
+    (await resolverVehiculoOmnicanal({
+      patenteInput: patenteFotoEfectiva,
+      textoMensaje: textoCombinado,
+      vehiculoActual: null,
+    }));
   const cambioDeVehiculoDetectado = esCambioDeVehiculoRespectoASesion(
     vehiculoExplicitoEnTurno,
     sesion.vehiculoContexto || null
   );
-  // Si el cliente cambió a un auto distinto (otra patente, otra marca u otro modelo diferente),
-  // limpiar el carrito cotizado del auto anterior para no mezclar ni volver a enviar fotos del auto viejo
+  // Si el cliente cambió a un auto distinto (o acaba de enviar la foto del padrón corrigiendo un vehículo previo),
+  // limpiar el carrito cotizado del auto anterior, pero rescatar el repuesto que estaba buscando si venía de un turno sin stock
   if (cambioDeVehiculoDetectado) {
+    const repuestoRescatadoDePendiente =
+      sesion.repuestoPendienteContexto ||
+      (sesion.confirmacionMesaWspPendiente?.resumenFaltantes
+        ? {
+            tokensRepuesto: String(sesion.confirmacionMesaWspPendiente.resumenFaltantes)
+              .split(/\s+/)
+              .filter(Boolean),
+            resumenRepuesto: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
+            textoOriginal: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
+          }
+        : null);
     carritoActual = [];
     sesion = {
       ...sesion,
       carritoCotizado: [],
+      repuestoPendienteContexto: repuestoRescatadoDePendiente,
       confirmacionMesaWspPendiente: null,
     };
   }
-  let vehiculo = await resolverVehiculoOmnicanal({
-    patenteInput: patenteForzada,
-    textoMensaje: textoCombinado,
-    vehiculoActual: cambioDeVehiculoDetectado ? null : sesion.vehiculoContexto || null,
-  });
+  let vehiculo =
+    vehiculoFotoEfectivo ||
+    (await resolverVehiculoOmnicanal({
+      patenteInput: patenteFotoEfectiva,
+      textoMensaje: textoCombinado,
+      vehiculoActual: cambioDeVehiculoDetectado ? null : sesion.vehiculoContexto || null,
+    }));
 
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
@@ -2227,19 +2310,37 @@ export async function ejecutarCascadaAgenteOmnicanal({
       }
     } else if (clasificacion.tipo === 'ESTADO_PEDIDO') {
       accionTomadaConv = 'consulta_estado_pedido';
-      if (pedidoActualizado) {
+      // Buscar si el webhook de WooCommerce ya dejó registrada una Orden # en los mensajes de la sesión (ej. Orden #26903)
+      const textoHistorialOrden = [...(sesion.mensajes || [])]
+        .reverse()
+        .map((m) => String(m.texto || ''))
+        .find((txt) => /Orden\s+\*\*#(\d+)\*\*/i.test(txt) || /Orden\s+#(\d+)/i.test(txt));
+      const matchOrdenWoo = textoHistorialOrden
+        ? textoHistorialOrden.match(/Orden\s+\*\*#(\d+)\*\*/i) ||
+          textoHistorialOrden.match(/Orden\s+#(\d+)/i)
+        : null;
+
+      if (matchOrdenWoo) {
+        const numOrdenWoo = matchOrdenWoo[1];
+        carritoActual = [];
+        repuestoPendienteNuevo = null;
         hechoBase =
-          `Tu pedido \`${pedidoActualizado.codigoPedido}\` por **$${Number(
+          `🎉 **¡Muchas gracias por tu compra!** Confirmado: ya tenemos registrada y pagada tu **Orden #${numOrdenWoo}** en **facilrepuestos.cl**.\n` +
+          `Nuestro equipo ya está preparando tu pedido y te avisaremos por este mismo WhatsApp apenas salga a despacho o esté listo para retiro.`;
+      } else if (pedidoActualizado) {
+        carritoActual = [];
+        hechoBase =
+          `🎉 **¡Muchas gracias por tu compra!** Tu pedido \`${pedidoActualizado.codigoPedido}\` por **$${Number(
             pedidoActualizado.totalConIva || 0
           ).toLocaleString('es-CL')} IVA inc.** está registrado (${
             pedidoActualizado.modalidadEntrega === 'retiro_bodega'
-              ? 'Retiro en Enrique Olivares 224, La Florida'
+              ? 'Retiro previa coordinación en Enrique Olivares 224, La Florida'
               : `Despacho a ${pedidoActualizado.comunaEntrega || 'domicilio'}`
-          }). Apenas el transporte genere la orden de seguimiento te enviaremos el número de envío por este mismo WhatsApp.`;
+          }). Apenas el transporte genere la orden de seguimiento te enviaremos la actualización por este mismo WhatsApp.`;
       } else {
         hechoBase =
-          `📦 ¡Gracias por tu compra en **facilrepuestos.cl**! Ya notifiqué a nuestro equipo de despacho para que revise tu orden y te envíe tu **número de seguimiento / envío** por este mismo WhatsApp.\n` +
-          `Para agilizarlo al máximo, déjame escrito aquí tu **número de pedido web o tu RUT** por favor.`;
+          `🎉 **¡Muchas gracias por tu compra en facilrepuestos.cl!** Ya notifiqué a nuestro equipo de despacho para que revise tu orden y te confirme la preparación / seguimiento por este mismo WhatsApp.\n` +
+          `Si quieres que la vincule al tiro, déjame escrito aquí tu **número de pedido web o tu RUT**.`;
       }
     } else if (clasificacion.tipo === 'ATENCION_HUMANA') {
       accionTomadaConv = 'derivacion_ejecutivo_humano';
@@ -2337,10 +2438,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
         : '';
       hechoBase =
         carritoActual.length > 0
-          ? `📍 Puedes venir a nuestra sucursal en **Enrique Olivares 224, La Florida, Santiago** (Lunes a Jueves 9:30 a 18:00, Viernes 9:30 a 17:00 y Sábado 9:30 a 14:00).\n` +
-            `• **Para retirar o comprar tu ${nomItemSuc || 'repuesto'} (\`${ultItemSuc?.skuPublicoFrp || ''}\`):** ${promSuc.textoRetiroCarrito}.\n` +
-            `👉 Si quieres dejarlo reservado antes de ir (seleccionando **Retiro en tienda** sin costo de envío), cómpralo directo aquí: ${ultItemSuc?.urlProductoWoo || 'https://facilrepuestos.cl'} o indícame si prefieres que te armemos el pedido por este WhatsApp.`
-          : `📍 Nuestra sucursal física está en **Enrique Olivares 224, La Florida, Santiago** (Lunes a Jueves 9:30 a 18:00, Viernes 9:30 a 17:00 y Sábado 9:30 a 14:00), y además despachamos a todo Santiago y regiones.`;
+          ? `En **facilrepuestos.cl** no somos una tienda tradicional de venta de repuestos en mesón: operamos conectados con **múltiples bodegas en Santiago**, por lo que **todo repuesto se entrega con previa compra y coordinación** (así dejamos tu pieza reservada y lista a tu nombre antes de que vayas). 📦\n` +
+            `• **Punto de retiro sin costo (Enrique Olivares 224, La Florida):** ${promSuc.textoRetiroCarrito}.\n` +
+            `👉 Para coordinar el retiro o despacho de tu **${nomItemSuc || 'repuesto'}** (\`${ultItemSuc?.skuPublicoFrp || ''}\`), realiza la compra directo aquí: ${ultItemSuc?.urlProductoWoo || 'https://facilrepuestos.cl'}`
+          : `En **facilrepuestos.cl** no somos una tienda tradicional de venta de repuestos en mesón: contamos con **múltiples bodegas en Santiago** y **todo se entrega con previa compra y coordinación** en nuestro punto de retiro (**Enrique Olivares 224, La Florida, Santiago**) o vía despacho a domicilio en Santiago y regiones. 📦`;
     } else if (clasificacion.tipo === 'SOLO_VEHICULO_SIN_REPUESTO') {
       accionTomadaConv = 'vehiculo_identificado_esperando_repuesto';
       hechoBase = construirRespuestaAgente1Recepcion({
@@ -2348,6 +2449,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         vehiculo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
+        lecturaImagenIa: lecturaFotoEfectiva,
       });
     } else if (clasificacion.tipo === 'SOLO_REPUESTO_SIN_VEHICULO') {
       accionTomadaConv = 'repuesto_identificado_esperando_vehiculo';
@@ -2362,6 +2464,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
+        lecturaImagenIa: lecturaFotoEfectiva,
       });
     } else if (clasificacion.tipo === 'FOTO_SIN_REPUESTO_IDENTIFICADO') {
       accionTomadaConv = 'foto_recibida_esperando_confirmacion_pieza';
@@ -2370,6 +2473,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         vehiculo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
+        lecturaImagenIa: lecturaFotoEfectiva,
       });
     } else {
       accionTomadaConv = 'saludo_conversacional';
@@ -3233,12 +3337,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       if (accionTomada === 'cotizacion_parcial_con_mesa_wsp') {
         const lineasDisponibles = candidatosEncontradosGlobal.map((c) => {
           const nomLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre);
+          const stockReal = Math.max(1, Number(c.stock || 1));
+          const txtUnidades =
+            stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
           return `• **${nomLimpio}** (\`${c.skuPublicoFrp}\`) — **$${c.precioVentaConIva.toLocaleString(
             'es-CL'
-          )} IVA inc.**\n  👉 Ver y comprar en tienda: ${c.urlProductoWoo}`;
+          )} IVA inc.**\n  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n  👉 Ver y comprar en tienda: ${c.urlProductoWoo}`;
         });
         respuestaTexto =
-          `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible de inmediato:\n\n` +
+          `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible de inmediato en Santiago:\n\n` +
           `${lineasDisponibles.join('\n')}\n\n` +
           `Sobre **${resumenFaltantes}**, no lo tenemos en stock en este momento. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
       } else {
@@ -3246,6 +3353,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
           `En este momento no tenemos **${resumenFaltantes}** para tu **${etiquetaVehiculo}** en stock. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
       }
     }
+  }
+
+  // Si en este turno se escaneó un padrón o foto de repuesto con IA, confirmar explícitamente al inicio lo que Repuestín leyó de la imagen
+  if (vehiculoFotoEfectivo) {
+    const encabezadoPadron = `📋 **¡Escaneé el documento de tu vehículo!** Identifiqué: **${etiquetaVehiculo}** (confírmame si algún dato difiere).\n\n`;
+    if (respuestaTexto && !respuestaTexto.includes('Escaneé')) {
+      respuestaTexto = `${encabezadoPadron}${respuestaTexto}`;
+    }
+  } else if (fotoUrl && lecturaFotoEfectiva && respuestaTexto && !respuestaTexto.includes('Analicé')) {
+    respuestaTexto = `📸 **Revisé tu foto y veo:** ${lecturaFotoEfectiva}.\n\n${respuestaTexto}`;
   }
 
   // Registrar automáticamente en el CRM WhatsApp (Teléfono + Patente + Vehículo + Repuestos)
@@ -4741,6 +4858,7 @@ export async function manejarWebhookPostMeta(req, res) {
     let lecturaImagenIaCliente = '';
     let textoSintetizadoIaCliente = '';
     let patenteExtraidaIaCliente = '';
+    let vehiculoExtraidoIaCliente = null;
     let tipoAdjuntoCliente = tipoMediaEntrante;
 
     if (mediaIdEntrante && tipoMediaEntrante) {
@@ -4764,6 +4882,7 @@ export async function manejarWebhookPostMeta(req, res) {
               analisisImgCli.descripcionVisual || analisisImgCli.repuestoDetectado || '';
             textoSintetizadoIaCliente = analisisImgCli.textoSintetizadoBusqueda || '';
             patenteExtraidaIaCliente = analisisImgCli.patenteDetectada || '';
+            vehiculoExtraidoIaCliente = analisisImgCli.vehiculoExtraidoFoto || null;
           }
         }
       } else if (tipoMediaEntrante === 'audio') {
@@ -4807,6 +4926,7 @@ export async function manejarWebhookPostMeta(req, res) {
       lecturaImagenIa: lecturaImagenIaCliente,
       textoSintetizadoIa: textoSintetizadoIaCliente,
       patenteExtraidaIa: patenteExtraidaIaCliente,
+      vehiculoExtraidoIa: vehiculoExtraidoIaCliente,
       fotoUrl: fotoUrlCliente,
       tipoAdjunto: tipoAdjuntoCliente || (msg.type !== 'text' ? msg.type : ''),
       mediaIdMeta: mediaIdEntrante,
@@ -4903,10 +5023,14 @@ export async function manejarWebhookPostMeta(req, res) {
     const audiosRafaga = mensajesRafaga.map((m) => m.transcripcionAudio).filter(Boolean);
     const sintetizadosIaRafaga = mensajesRafaga.map((m) => m.textoSintetizadoIa).filter(Boolean);
     const patentesIaRafaga = mensajesRafaga.map((m) => m.patenteExtraidaIa).filter(Boolean);
+    const lecturasIaRafaga = mensajesRafaga.map((m) => m.lecturaImagenIa).filter(Boolean);
+    const vehiculosIaRafaga = mensajesRafaga.map((m) => m.vehiculoExtraidoIa).filter(Boolean);
     const ultimaFotoRafaga = fotosRafaga[fotosRafaga.length - 1] || '';
     const transcripcionUnificada = audiosRafaga.join(' · ');
     const textoIaCombinado = sintetizadosIaRafaga.join(' ');
     const patenteDetectadaEnFotoOAudio = patentesIaRafaga[patentesIaRafaga.length - 1] || '';
+    const ultimaLecturaImagenIa = lecturasIaRafaga[lecturasIaRafaga.length - 1] || '';
+    const ultimoVehiculoExtraidoFoto = vehiculosIaRafaga[vehiculosIaRafaga.length - 1] || null;
 
     // Re-leer la sesión fresca de Firestore para incluir todas las burbujas guardadas durante la ráfaga
     const snapFresco = await docRef.get();
@@ -4955,6 +5079,8 @@ export async function manejarWebhookPostMeta(req, res) {
           transcripcionAudio: transcripcionUnificada,
           fotoUrl: ultimaFotoRafaga,
           patenteForzada: patenteDetectadaEnFotoOAudio,
+          vehiculoExtraidoFoto: ultimoVehiculoExtraidoFoto,
+          lecturaImagenIa: ultimaLecturaImagenIa,
         });
 
     const msgAgente = {

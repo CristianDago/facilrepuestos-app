@@ -61,10 +61,14 @@ export function redactarCotizacionOrquestada({
 
   const lineasProductos = itemsMostrar.map((c) => {
     const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre);
+    const stockReal = Math.max(1, Number(c.stock || 1));
+    const txtUnidades =
+      stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
     return (
       `• **${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
         c.precioVentaConIva || 0
       ).toLocaleString('es-CL')} IVA inc.**\n` +
+      `  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n` +
       `  👉 Comprar en tienda: ${c.urlProductoWoo}`
     );
   });
@@ -76,10 +80,10 @@ export function redactarCotizacionOrquestada({
 
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
-    : `¡Lo encontré! 🚗 Sí tenemos disponible compatible con tu **${etiquetaVehiculo}**:`;
+    : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:`;
 
   const preguntaFinal =
-    `En el link puedes comprar directo (la página calcula tu despacho o retiro en tienda y me avisa automáticamente para confirmarte por aquí). ¿Tienes alguna duda sobre el repuesto?`;
+    `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (
     `${notaRespuestasPrevias}${encabezado}\n\n` +

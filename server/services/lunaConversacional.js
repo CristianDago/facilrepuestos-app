@@ -533,9 +533,12 @@ export function clasificarIntencionConversacional({
     return { tipo: 'MODIFICAR_DIRECCION_ENVIO' };
   }
 
-  // 4. Postventa: Estado de pedido, "Ya compré", "Número de envío / seguimiento", comprobante
+  // 4. Postventa: Estado de pedido, "Comprado", "Ya compré", "Número de envío / seguimiento", comprobante
   if (
-    /\b(MI\s+PEDIDO|ESTADO\s+DE\s+MI\s+PEDIDO|COMO\s+VA\s+MI\s+PEDIDO|YA\s+PAGUE|YA\s+COMPRE|COMPRE\s+EN\s+LA\s+PAGINA|COMPRE\s+EN\s+LA\s+WEB|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|CODIGO\s+DE\s+ENVIO|CODIGO\s+DE\s+SEGUIMIENTO|ORDEN\s+DE\s+TRANSPORTE|TRANSFERI|MANDE\s+EL\s+COMPROBANTE|VALIDARON\s+MI\s+PAGO|QUE\s+HAGO\s+AQUI|FRP-PED-\d+)\b/.test(
+    /^(?:COMPRADO|PAGADO|LISTO\s+COMPRADO|LISTO\s+PAGADO|YA\s+COMPRE|YA\s+LO\s+COMPRE|YA\s+PAGUE|LISTO\s+YA\s+COMPRE|REALICE\s+LA\s+COMPRA|HICE\s+LA\s+COMPRA|COMPRADO\s+GRACIAS|YA\s+ESTA\s+COMPRADO)\b[\s.!]*$/.test(
+      limpio
+    ) ||
+    /\b(MI\s+PEDIDO|ESTADO\s+DE\s+MI\s+PEDIDO|COMO\s+VA\s+MI\s+PEDIDO|YA\s+PAGUE|YA\s+COMPRE|YA\s+LO\s+COMPRE|ACABO\s+DE\s+COMPRAR|HICE\s+LA\s+COMPRA|REALICE\s+LA\s+COMPRA|YA\s+ESTA\s+COMPRADO|COMPRE\s+EN\s+LA\s+(?:PAGINA|WEB|TIENDA)|COMPRE\s+POR\s+LA\s+(?:PAGINA|WEB)|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|CODIGO\s+DE\s+ENVIO|CODIGO\s+DE\s+SEGUIMIENTO|ORDEN\s+DE\s+TRANSPORTE|TRANSFERI|MANDE\s+EL\s+COMPROBANTE|VALIDARON\s+MI\s+PAGO|QUE\s+HAGO\s+AQUI|FRP-PED-\d+)\b/.test(
       limpio
     )
   ) {
@@ -637,7 +640,7 @@ export function clasificarIntencionConversacional({
   const esPreguntaSobreItemCotizado =
     tieneCarritoActivo &&
     !tienePiezaEnMensaje &&
-    (/\b(ES\s+EL\s+PAR|VIENE\s+EL\s+PAR|POR\s+PAR|COMPLETO|COMPLETA|VIENE\s+CON|TRAE|INCLUYE|QUE\s+MARCA|DE\s+QUE\s+ORIGEN|ES\s+ORIGINAL|ES\s+ALTERNATIVO|SIRVE\s+PARA|LE\s+HACE|CALZA|COMPATIBLE|CUANTAS?\s+UNIDADES|PRECIO\s+POR\s+UNIDAD|PRECIO\s+POR\s+PAR)\b/.test(
+    (/\b(ES\s+EL\s+PAR|VIENE\s+EL\s+PAR|POR\s+PAR|COMPLETO|COMPLETA|VIENE\s+CON|TRAE|INCLUYE|QUE\s+MARCA|DE\s+QUE\s+ORIGEN|ES\s+ORIGINAL|ES\s+ALTERNATIVO|SIRVE\s+PARA|LE\s+HACE|CALZA|COMPATIBLE|CUANTAS?\s+UNIDADES|CUANTO\s+STOCK|HAY\s+STOCK|TIENEN\s+STOCK|TIENES\s+STOCK|CUANTOS?\s+QUEDAN|CUANTAS?\s+QUEDAN|UNIDADES\s+DISPONIBLES|ESTA\s+DISPONIBLE|PRECIO\s+POR\s+UNIDAD|PRECIO\s+POR\s+PAR)\b/.test(
       limpio
     ) ||
       (limpio.includes('?') &&
@@ -1212,6 +1215,7 @@ export function requiereRedaccionConGemini({
 
   const intencionesCeroTokens = new Set([
     'CANCELAR_PEDIDO',
+    'ESTADO_PEDIDO',
     'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
     'PREGUNTA_SOBRE_PRODUCTO_COTIZADO',
     'CONSULTA_SUCURSAL',
@@ -1220,6 +1224,7 @@ export function requiereRedaccionConGemini({
     'CONSULTA_RETIRO_DESPACHO',
     'SOLO_VEHICULO_SIN_REPUESTO',
     'SOLO_REPUESTO_SIN_VEHICULO',
+    'FOTO_SIN_REPUESTO_IDENTIFICADO',
     'PIDIO_ENVIO_SIN_COMUNA',
     'MODIFICAR_DIRECCION_ENVIO',
   ]);

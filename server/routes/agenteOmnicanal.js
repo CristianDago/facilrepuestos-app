@@ -3832,9 +3832,115 @@ router.post('/sesiones', async (req, res, next) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// POST /api/agente-omnicanal/sesiones/:id/control-humano
+// Permite a un ejecutivo tomar el control de la conversación (pausa respuestas
+// automáticas de Repuestín IA ante nuevos mensajes del cliente) o devolverle
+// el control a Repuestín IA.
+// ─────────────────────────────────────────────────────────────────────────────
+router.post('/sesiones/:id/control-humano', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const {
+      activo = true,
+      ejecutivoNombre = 'Ejecutivo FácilRepuestos',
+      comunaCliente,
+      filtrarSkuCarrito,
+    } = req.body || {};
+
+    const docRef = db.collection(COLECCION_SESIONES_AGENTE).doc(id);
+    const snap = await docRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ success: false, error: 'Sesión no encontrada' });
+    }
+
+    const sesion = { id: snap.id, ...snap.data() };
+    const now = new Date().toISOString();
+    const controlHumanoActivo = Boolean(activo);
+
+    // Si toma el control humano y había un timer de 5s pendiente de Repuestín IA, cancelarlo
+    if (controlHumanoActivo) {
+      const bufferPendiente = BUFFERS_MENSAJES_WSP.get(id);
+      if (bufferPendiente) {
+        if (bufferPendiente.timer) clearTimeout(bufferPendiente.timer);
+        if (typeof bufferPendiente.resolverEsperaPrevia === 'function') {
+          bufferPendiente.resolverEsperaPrevia({ canceladoPorControlHumano: true });
+        }
+        BUFFERS_MENSAJES_WSP.delete(id);
+      }
+    }
+
+    // Si en el historial quedó un mensaje de ejecutivo guardado por error como `autor: 'cliente'` (ej. "te hablaremos por privado..."),
+    // reclasificarlo como `autor: 'agente_ia', esEjecutivoHumano: true`, enviarlo por WhatsApp si no había salido y quitar la auto-respuesta posterior de Repuestín al operador
+    let mensajesCorregidos = Array.isArray(sesion.mensajes) ? [...sesion.mensajes] : [];
+    const idxMsgEjecutivoComoCliente = mensajesCorregidos.findIndex(
+      (m) =>
+        m.autor === 'cliente' &&
+        /\b(te\s+hablaremos\s+por\s+privado|danos\s+unos\s+minutos)\b/i.test(String(m.texto || ''))
+    );
+    if (idxMsgEjecutivoComoCliente >= 0) {
+      const msgOrig = mensajesCorregidos[idxMsgEjecutivoComoCliente];
+      mensajesCorregidos[idxMsgEjecutivoComoCliente] = {
+        ...msgOrig,
+        autor: 'agente_ia',
+        esEjecutivoHumano: true,
+        autorNombre: String(ejecutivoNombre || 'Repuestín · Ejecutivo en vivo').trim(),
+      };
+      // Si inmediatamente después hay una auto-respuesta de saludo de retoma de Repuestín provocada por ese mensaje, eliminarla
+      const sigMsg = mensajesCorregidos[idxMsgEjecutivoComoCliente + 1];
+      if (
+        sigMsg &&
+        sigMsg.autor === 'agente_ia' &&
+        (sigMsg.trazaCascada?.intencionConversacional === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA' ||
+          /qu[eé]\s+bueno\s+tenerte\s+de\s+vuelta/i.test(String(sigMsg.texto || '')))
+      ) {
+        mensajesCorregidos.splice(idxMsgEjecutivoComoCliente + 1, 1);
+      }
+    }
+
+    let carritoCorregido = Array.isArray(sesion.carritoCotizado) ? sesion.carritoCotizado : [];
+    if (filtrarSkuCarrito) {
+      const filtrados = carritoCorregido.filter(
+        (c) => String(c.skuPublicoFrp || '').toUpperCase() === String(filtrarSkuCarrito).toUpperCase()
+      );
+      if (filtrados.length > 0) {
+        carritoCorregido = filtrados;
+      }
+    }
+
+    const camposActualizados = {
+      controlHumanoActivo,
+      controlHumanoPor: controlHumanoActivo ? String(ejecutivoNombre).trim() : null,
+      controlHumanoActualizadoEn: now,
+      mensajes: mensajesCorregidos,
+      carritoCotizado: carritoCorregido,
+      ...(comunaCliente !== undefined ? { comunaCliente } : {}),
+      updatedAt: now,
+    };
+
+    await docRef.set(camposActualizados, { merge: true });
+
+    return res.json({
+      success: true,
+      data: {
+        sesion: {
+          ...sesion,
+          ...camposActualizados,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // POST /api/agente-omnicanal/sesiones/:id/mensaje
-// Envía un mensaje del cliente final (texto, audio, foto o patente) y ejecuta
-// la cascada completa con las mejoras de Luna
+// Envía un mensaje desde el tablero:
+//  - Por defecto en conversaciones de WhatsApp (`wsp_*` o `modoEnvio: 'como_repuestin'`),
+//    escribe COMO REPUESTÍN / EJECUTIVO hacia el WhatsApp del cliente y activa el
+//    control humano de la conversación (`controlHumanoActivo: true`).
+//  - Si se indica `modoEnvio: 'simular_cliente'`, simula un mensaje del cliente
+//    y ejecuta la cascada de Repuestín IA.
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/sesiones/:id/mensaje', async (req, res, next) => {
   try {
@@ -3845,14 +3951,16 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
       fotoUrl = '',
       patente = '',
       modoForzado = 'auto',
-      modoEnvio = 'auto', // 'auto' | 'ejecutivo_whatsapp' | 'simular_cliente'
+      modoEnvio = 'auto', // 'auto' | 'como_repuestin' | 'ejecutivo_whatsapp' | 'simular_cliente'
+      pausarIa = true,
+      ejecutivoNombre = 'Repuestín · Ejecutivo en vivo',
       actualizarEstadoSesion = null,
     } = req.body;
 
     if (!String(texto).trim() && !String(transcripcionAudio).trim() && !String(fotoUrl).trim()) {
       return res.status(400).json({
         success: false,
-        error: 'Ingresa un mensaje de texto, transcripción de audio o fotografía del cliente',
+        error: 'Ingresa un mensaje de texto, transcripción de audio o fotografía',
       });
     }
 
@@ -3866,28 +3974,42 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
     const now = new Date().toISOString();
     const textoLimpio = String(texto || '').trim();
 
-    // Si un ejecutivo humano responde desde el panel hacia una sesión real de WhatsApp (o escribe "te hablaremos por privado / danos unos minutos"),
-    // enviarlo al WhatsApp del cliente como respuesta del equipo en vez de simular que el cliente se habló a sí mismo.
-    const pareceMensajeEjecutivo =
-      id.startsWith('wsp_') &&
-      modoEnvio !== 'simular_cliente' &&
-      /\b(te\s+hablaremos\s+por\s+privado|danos\s+unos\s+minutos|te\s+escribimos|te\s+contactamos|te\s+enviamos\s+el\s+link|soy\s+ejecutivo|equipo\s+de\s+facil\s*repuestos)\b/i.test(
-        textoLimpio
-      );
+    // En sesiones reales de WhatsApp (`wsp_*`), escribir en la caja de texto envía SIEMPRE como Repuestín / Ejecutivo
+    // hacia el WhatsApp del cliente (a menos que explícitamente se pida `modoEnvio: 'simular_cliente'`).
+    const esSesionWspReal = id.startsWith('wsp_') || sesion.canal === 'whatsapp_meta_cloud';
+    const enviarComoRepuestinEjecutivo =
+      modoEnvio === 'como_repuestin' ||
+      modoEnvio === 'ejecutivo_whatsapp' ||
+      (esSesionWspReal && modoEnvio !== 'simular_cliente');
 
-    if (modoEnvio === 'ejecutivo_whatsapp' || pareceMensajeEjecutivo) {
+    if (enviarComoRepuestinEjecutivo) {
+      // Cancelar cualquier buffer de auto-respuesta IA en curso para esta sesión
+      const bufferPendiente = BUFFERS_MENSAJES_WSP.get(id);
+      if (bufferPendiente) {
+        if (bufferPendiente.timer) clearTimeout(bufferPendiente.timer);
+        if (typeof bufferPendiente.resolverEsperaPrevia === 'function') {
+          bufferPendiente.resolverEsperaPrevia({ canceladoPorControlHumano: true });
+        }
+        BUFFERS_MENSAJES_WSP.delete(id);
+      }
+
       let resultadoMeta = null;
       if (sesion.clienteTelefono) {
         resultadoMeta = await enviarRespuestaClienteMetaWhatsapp({
-          telefonoCliente: sesion.clienteTelefono,
-          textoRespuesta: textoLimpio,
+          telefonoDestino: sesion.clienteTelefono,
+          texto: textoLimpio,
+          imagenUrl: String(fotoUrl || '').trim(),
+          phoneNumberIdOverride: sesion.phoneNumberIdMeta || '',
         }).catch((e) => ({ enviado: false, error: e.message }));
       }
+
       const msgEjecutivo = {
         id: `msg-ejec-${Date.now()}`,
         autor: 'agente_ia',
         esEjecutivoHumano: true,
+        autorNombre: String(ejecutivoNombre || 'Repuestín · Ejecutivo en vivo').trim(),
         texto: textoLimpio,
+        fotoUrl: String(fotoUrl || '').trim() || undefined,
         creadoEn: now,
         trazaCascada: {
           accionTomada: 'respuesta_ejecutivo_humano',
@@ -3901,6 +4023,12 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
         ...(actualizarEstadoSesion || {}),
         estado: 'activa',
         archivadaEnBandeja: false,
+        controlHumanoActivo: pausarIa !== false ? true : Boolean(sesion.controlHumanoActivo),
+        controlHumanoPor:
+          pausarIa !== false
+            ? String(ejecutivoNombre || 'Ejecutivo FácilRepuestos').trim()
+            : sesion.controlHumanoPor || null,
+        controlHumanoActualizadoEn: now,
         mensajes: [...mensajesBase, msgEjecutivo],
         updatedAt: now,
       };
@@ -5219,6 +5347,16 @@ export async function manejarWebhookPostMeta(req, res) {
       { merge: true }
     );
 
+    // Si un ejecutivo humano tomó el control de esta conversación (`controlHumanoActivo: true`),
+    // el mensaje del cliente ya quedó registrado en el chat pero Repuestín IA NO responde automáticamente.
+    if (snapActual.data()?.controlHumanoActivo === true || sesion.controlHumanoActivo === true) {
+      return res.status(200).json({
+        received: true,
+        handledBy: 'control_humano_activo_ia_pausada',
+        sesionId: sesionDocId,
+      });
+    }
+
     // ─── VENTANA DE ESPERA DE 5 SEGUNDOS DESDE EL ÚLTIMO MENSAJE DEL CLIENTE ──
     let buffer = BUFFERS_MENSAJES_WSP.get(sesionDocId);
     if (buffer) {
@@ -5253,10 +5391,11 @@ export async function manejarWebhookPostMeta(req, res) {
     });
 
     // Si llegó otro mensaje del mismo cliente antes de cumplirse los 5 segundos, este webhook termina en 200 OK y el nuevo mensaje toma el relevo
-    if (resultadoEspera?.agrupadoEnSiguienteMensaje) {
+    if (resultadoEspera?.agrupadoEnSiguienteMensaje || resultadoEspera?.canceladoPorControlHumano) {
       return res.status(200).json({
         received: true,
-        buffered: true,
+        buffered: Boolean(resultadoEspera?.agrupadoEnSiguienteMensaje),
+        canceladoPorControlHumano: Boolean(resultadoEspera?.canceladoPorControlHumano),
         debounceMs: DEBOUNCE_MENSAJES_WSP_MS,
         sesionId: sesionDocId,
       });
@@ -5297,6 +5436,14 @@ export async function manejarWebhookPostMeta(req, res) {
     const sesionFresca = snapFresco.exists
       ? { id: snapFresco.id, ...snapFresco.data() }
       : { ...sesion, mensajes: mensajesConEntrante };
+
+    if (sesionFresca.controlHumanoActivo === true) {
+      return res.status(200).json({
+        received: true,
+        handledBy: 'control_humano_activo_ia_pausada',
+        sesionId: sesionDocId,
+      });
+    }
 
     const textoClienteFinalCascada = [textoUnificado, textoIaCombinado]
       .filter(Boolean)

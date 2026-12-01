@@ -1144,6 +1144,8 @@ export interface TrazaCascadaAgente {
 export interface MensajeSesionAgente {
   id: string;
   autor: 'cliente' | 'agente_ia';
+  esEjecutivoHumano?: boolean;
+  autorNombre?: string;
   texto: string;
   transcripcionAudio?: string;
   lecturaImagenIa?: string;
@@ -1160,6 +1162,9 @@ export interface SesionAgenteOmnicanal {
   clienteNombre: string;
   clienteTelefono?: string;
   estado: 'activa' | 'cerrada';
+  controlHumanoActivo?: boolean;
+  controlHumanoPor?: string | null;
+  controlHumanoActualizadoEn?: string;
   vehiculoContexto?: VehiculoDetectadoAgente | null;
   carritoCotizado?: CandidatoInventarioCascada[];
   comunaCliente?: string | null;

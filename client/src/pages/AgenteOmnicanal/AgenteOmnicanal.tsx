@@ -771,6 +771,7 @@ export default function AgenteOmnicanal() {
     fotoUrl?: string;
     patente?: string;
     modoForzado?: 'auto' | 'forzar_escalamiento' | 'forzar_mesa_wsp';
+    modoEnvio?: 'auto' | 'como_repuestin' | 'ejecutivo_whatsapp' | 'simular_cliente';
   }) => {
     if (!sesionActiva) return;
     const payload = payloadOverride || {
@@ -779,6 +780,7 @@ export default function AgenteOmnicanal() {
       fotoUrl,
       patente: patenteInput,
       modoForzado: 'auto' as const,
+      modoEnvio: 'simular_cliente' as const,
     };
 
     if (!payload.texto.trim() && !(payload.transcripcionAudio || '').trim()) {
@@ -817,6 +819,7 @@ export default function AgenteOmnicanal() {
           fotoUrl: snapshotFoto,
           patente: snapshotPatente,
           modoForzado: 'auto',
+          modoEnvio: 'simular_cliente',
         });
       }, 5000);
       return;
@@ -829,7 +832,10 @@ export default function AgenteOmnicanal() {
           sesion: SesionAgenteOmnicanal;
           trazaCascada: TrazaCascadaAgente;
         }>
-      >(`/agente-omnicanal/sesiones/${sesionActiva.id}/mensaje`, payload);
+      >(`/agente-omnicanal/sesiones/${sesionActiva.id}/mensaje`, {
+        ...payload,
+        modoEnvio: payload.modoEnvio || 'simular_cliente',
+      });
 
       if (res.success && res.data) {
         setSesiones((prev) =>
@@ -849,8 +855,8 @@ export default function AgenteOmnicanal() {
   const enviarRespuestaEjecutivoWhatsapp = async () => {
     if (!sesionActiva) return;
     const texto = textoMensaje.trim();
-    if (!texto) {
-      notify('Escribe la respuesta que deseas enviar al WhatsApp del cliente', 'error');
+    if (!texto && !fotoUrl.trim()) {
+      notify('Escribe el mensaje que deseas enviar como Repuestín al cliente', 'error');
       return;
     }
     try {
@@ -859,20 +865,59 @@ export default function AgenteOmnicanal() {
         ApiResponse<{
           sesion: SesionAgenteOmnicanal;
           trazaCascada: TrazaCascadaAgente;
+          resultadoMeta?: { enviado?: boolean; errorMeta?: string };
         }>
       >(`/agente-omnicanal/sesiones/${sesionActiva.id}/mensaje`, {
         texto,
-        modoEnvio: 'ejecutivo_whatsapp',
+        fotoUrl: fotoUrl.trim() || undefined,
+        modoEnvio: 'como_repuestin',
+        pausarIa: true,
+        ejecutivoNombre: 'Repuestín · Ejecutivo en vivo',
       });
       if (res.success && res.data) {
         setSesiones((prev) =>
           prev.map((s) => (s.id === sesionActiva.id ? res.data!.sesion : s))
         );
         setTextoMensaje('');
-        notify('Mensaje enviado al WhatsApp del cliente como ejecutivo', 'success');
+        setFotoUrl('');
+        notify(
+          res.data.resultadoMeta?.enviado
+            ? '📲 Mensaje enviado al WhatsApp del cliente como Repuestín (Control humano activo)'
+            : '🖐️ Mensaje registrado como Repuestín en la conversación (Control humano activo)',
+          'success'
+        );
       }
     } catch (err) {
       notify((err as Error).message || 'Error al enviar mensaje al cliente', 'error');
+    } finally {
+      setEnviandoMensaje(false);
+    }
+  };
+
+  const alternarControlHumanoSesion = async (activar: boolean) => {
+    if (!sesionActiva) return;
+    try {
+      setEnviandoMensaje(true);
+      const res = await api.post<ApiResponse<{ sesion: SesionAgenteOmnicanal }>>(
+        `/agente-omnicanal/sesiones/${sesionActiva.id}/control-humano`,
+        {
+          activo: activar,
+          ejecutivoNombre: 'Ejecutivo FácilRepuestos',
+        }
+      );
+      if (res.success && res.data?.sesion) {
+        setSesiones((prev) =>
+          prev.map((s) => (s.id === sesionActiva.id ? res.data!.sesion : s))
+        );
+        notify(
+          activar
+            ? '🖐️ Tomaste el control de la conversación (Repuestín IA quedó en pausa)'
+            : '🤖 Devolviste el control a Repuestín IA (responderá automáticamente)',
+          'success'
+        );
+      }
+    } catch (err) {
+      notify((err as Error).message || 'No se pudo cambiar el modo de control', 'error');
     } finally {
       setEnviandoMensaje(false);
     }
@@ -1888,8 +1933,23 @@ export default function AgenteOmnicanal() {
                       </div>
                     )}
 
-                    {(cantCarro > 0 || cantBusqueda > 0) && (
+                    {(cantCarro > 0 || cantBusqueda > 0 || ses.controlHumanoActivo) && (
                       <div className={styles.sessionBadgesRow}>
+                        {ses.controlHumanoActivo && (
+                          <span
+                            style={{
+                              background: '#fef3c7',
+                              color: '#92400e',
+                              border: '1px solid #f59e0b',
+                              borderRadius: 6,
+                              padding: '2px 6px',
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                            }}
+                          >
+                            🖐️ Control Humano
+                          </span>
+                        )}
                         {cantCarro > 0 && (
                           <span className={styles.miniBadgeCart}>
                             🛒 {cantCarro} prod. · ${montoCarro.toLocaleString('es-CL')}
@@ -2145,6 +2205,21 @@ export default function AgenteOmnicanal() {
                                   }}
                                 />
                                 <span>Repuestin Facil Repuesto · facilrepuestos.cl</span>
+                                {msg.esEjecutivoHumano && (
+                                  <span
+                                    style={{
+                                      background: '#fef3c7',
+                                      color: '#92400e',
+                                      border: '1px solid #f59e0b',
+                                      borderRadius: 999,
+                                      padding: '1px 7px',
+                                      fontSize: '0.66rem',
+                                      fontWeight: 800,
+                                    }}
+                                  >
+                                    🖐️ Ejecutivo en vivo
+                                  </span>
+                                )}
                               </>
                             )}
                           </span>
@@ -2333,8 +2408,61 @@ export default function AgenteOmnicanal() {
                   })}
                 </div>
 
-                {/* COMPOSER CON ESPERA DE 5 SEGUNDOS */}
+                {/* COMPOSER: POR DEFECTO ESCRIBES COMO REPUESTÍN / EJECUTIVO Y TOMAS EL CONTROL */}
                 <div className={styles.composerArea}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      marginBottom: 8,
+                      background: sesionActiva.controlHumanoActivo ? '#fffbeb' : '#f0fdf4',
+                      border: sesionActiva.controlHumanoActivo
+                        ? '1px solid #f59e0b'
+                        : '1px solid #86efac',
+                      fontSize: '0.78rem',
+                      color: sesionActiva.controlHumanoActivo ? '#92400e' : '#166534',
+                    }}
+                  >
+                    <div>
+                      {sesionActiva.controlHumanoActivo ? (
+                        <>
+                          <strong>🖐️ Tienes el control de esta conversación (Repuestín IA en pausa):</strong>{' '}
+                          Lo que escribas abajo se envía como Repuestín al WhatsApp del cliente y la IA no interrumpirá.
+                        </>
+                      ) : (
+                        <>
+                          <strong>🤖 Repuestín IA respondiendo en automático:</strong>{' '}
+                          Al escribir abajo participas como Repuestín en el WhatsApp del cliente y tomas el control.
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void alternarControlHumanoSesion(!sesionActiva.controlHumanoActivo)}
+                      disabled={enviandoMensaje}
+                      style={{
+                        background: sesionActiva.controlHumanoActivo ? '#0284c7' : '#d97706',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: 6,
+                        padding: '5px 10px',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {sesionActiva.controlHumanoActivo
+                        ? '🤖 Devolver control a Repuestín IA'
+                        : '🖐️ Tomar el control (Pausar IA)'}
+                    </button>
+                  </div>
+
                   {mensajesEnBuffer.length > 0 && (
                     <div
                       style={{
@@ -2362,13 +2490,13 @@ export default function AgenteOmnicanal() {
                     <textarea
                       className={styles.textarea}
                       style={{ flex: 1 }}
-                      placeholder="Escribe un mensaje (si envías varios seguidos, Repuestín espera 5 segundos desde el último y los une en una sola solicitud)..."
+                      placeholder={`Escribe aquí como Repuestín para responderle a ${sesionActiva.clienteNombre} por WhatsApp (al enviar tomas el control de la conversación)...`}
                       value={textoMensaje}
                       onChange={(e) => setTextoMensaje(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
-                          void enviarConsultaCascada();
+                          void enviarRespuestaEjecutivoWhatsapp();
                         }
                       }}
                     />
@@ -2376,33 +2504,11 @@ export default function AgenteOmnicanal() {
                       type="button"
                       className="btn btn-primary"
                       disabled={enviandoMensaje}
-                      onClick={() => enviarConsultaCascada()}
+                      onClick={() => void enviarRespuestaEjecutivoWhatsapp()}
+                      title="Envía este mensaje como Repuestín al WhatsApp del cliente y activa el control humano"
                     >
-                      {enviandoMensaje
-                        ? 'Procesando...'
-                        : mensajesEnBuffer.length > 0
-                          ? `Sumar (${segundosRestantesBuffer}s) →`
-                          : sesionActiva.id.startsWith('wsp_')
-                            ? 'Simular Cliente →'
-                            : 'Enviar →'}
+                      {enviandoMensaje ? 'Enviando...' : 'ENVIAR →'}
                     </button>
-                    {sesionActiva.id.startsWith('wsp_') && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{
-                          background: '#059669',
-                          color: '#fff',
-                          borderColor: '#059669',
-                          whiteSpace: 'nowrap',
-                        }}
-                        disabled={enviandoMensaje}
-                        onClick={() => void enviarRespuestaEjecutivoWhatsapp()}
-                        title="Envía este mensaje directo al WhatsApp del cliente como ejecutivo humano"
-                      >
-                        📲 Responder WSP
-                      </button>
-                    )}
                   </div>
 
                   <div className={styles.composerTopRow}>
@@ -2413,8 +2519,28 @@ export default function AgenteOmnicanal() {
                     >
                       {mostrarOpcionesPrueba
                         ? '▴ Ocultar opciones adicionales'
-                        : '▾ Opciones adicionales (Patente / Audio / Foto)'}
+                        : '▾ Opciones adicionales (Simular cliente / Patente / Audio / Foto)'}
                     </button>
+                    {mostrarOpcionesPrueba && (
+                      <button
+                        type="button"
+                        onClick={() => void enviarConsultaCascada()}
+                        disabled={enviandoMensaje}
+                        style={{
+                          background: '#e2e8f0',
+                          color: '#1e293b',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: 6,
+                          padding: '4px 10px',
+                          fontSize: '0.73rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                        title="Simula que el texto escrito arriba lo envió el cliente para probar la respuesta automática de Repuestín IA"
+                      >
+                        🧪 Simular como mensaje del cliente (Probar IA)
+                      </button>
+                    )}
                   </div>
 
                   {mostrarOpcionesPrueba && (

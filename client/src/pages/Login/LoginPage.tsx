@@ -16,7 +16,7 @@ const formatRut = (value: string): string => {
   return `${formatted}-${dv}`;
 };
 
-// ─── LOGIN ADMIN ──────────────────────────────────────────
+// ─── LOGIN ADMIN (CON RECUPERACIÓN DIRECTA DE CLAVE) ──────
 function LoginAdmin({ onBack }: { onBack: () => void }) {
   const { loginAdmin } = useAuth();
   const [email, setEmail]               = useState('');

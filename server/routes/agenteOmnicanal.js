@@ -5714,10 +5714,12 @@ router.post('/meta-perfil/actualizar', async (_req, res, next) => {
   }
 });
 
-// Sincronizar automáticamente la foto de perfil de Repuestín y descripción en Meta al iniciar el servidor
+// Sincronizar la foto de perfil de Repuestín y descripción en Meta solo bajo demanda o con SYNC_META_PROFILE_ON_BOOT=1
 const _timerMetaPerfil = setTimeout(() => {
-  sincronizarPerfilYFotoMetaWhatsapp().catch(() => null);
-}, 6000);
+  if (process.env.SYNC_META_PROFILE_ON_BOOT === '1') {
+    sincronizarPerfilYFotoMetaWhatsapp().catch(() => null);
+  }
+}, 15000);
 if (typeof _timerMetaPerfil.unref === 'function') _timerMetaPerfil.unref();
 
 export {

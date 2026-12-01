@@ -582,7 +582,7 @@ export function clasificarIntencionConversacional({
   // 6. Si el cliente dice "Quiero para envío a región" / "Con despacho a domicilio" pero aún no nombra la ciudad/comuna
   if (
     !tienePiezaEnMensaje &&
-    /\b(ENVIO\s+A\s+REGION|DESPACHO\s+A\s+REGION|ENVIAN\s+A\s+REGION|PARA\s+REGION|QUIERO\s+(?:PARA\s+)?(?:ENVIO|DESPACHO)|CON\s+(?:ENVIO|DESPACHO)\s+A\s+DOMICILIO|LO\s+QUIERO\s+CON\s+(?:ENVIO|DESPACHO))\b/.test(
+    /\b(ENVIO\s+A\s+REGION|DESPACHO\s+A\s+REGION|ENVIAN\s+A\s+REGION|PARA\s+REGION|(?:QUIERO|NECESITO|ME\s+INTERESA)\s+(?:PARA\s+|CON\s+)?(?:ENVIO|DESPACHO)|(?:CON|PARA)\s+(?:ENVIO|DESPACHO)(?:\s+A\s+DOMICILIO)?|LO\s+QUIERO\s+CON\s+(?:ENVIO|DESPACHO)|(?:ENVIO|DESPACHO)\s+A\s+DOMICILIO)\b/.test(
       limpio
     )
   ) {

@@ -787,30 +787,30 @@ const COMUNAS_Y_CIUDADES_CHILE = [
   { patron: /\b(SAN\s+BERNARDO)\b/i, nombre: 'San Bernardo (RM)', esRM: true },
   { patron: /\b(LA\s+CISTERNA)\b/i, nombre: 'La Cisterna (RM)', esRM: true },
   { patron: /\b(GRAN\s+AVENIDA)\b/i, nombre: 'Gran Avenida / La Cisterna (RM)', esRM: true },
-  { patron: /\b(PUENTE\s+ALTO)\b/i, nombre: 'Puente Alto (RM)', esRM: true },
+  { patron: /\b(PUENTE\s+ALTO|PIRQUE|SAN\s+JOS[EÉ]\s+DE\s+MAIPO)\b/i, nombre: 'Puente Alto (RM)', esRM: true },
   { patron: /\b(MAIP[UÚ])\b/i, nombre: 'Maipú (RM)', esRM: true },
   { patron: /\b(RENCA)\b/i, nombre: 'Renca (RM)', esRM: true },
-  { patron: /\b(LAMPA|COLINA|CHICUREO)\b/i, nombre: 'Zona Norte RM', esRM: true },
+  { patron: /\b(LAMPA|COLINA|CHICUREO|TILTIL|TIL\s+TIL)\b/i, nombre: 'Zona Norte RM', esRM: true },
   { patron: /\b(QUILICURA|HUECHURABA|CONCHAL[IÍ]|RECOLETA|INDEPENDENCIA)\b/i, nombre: 'Quilicura / Norte RM', esRM: true },
-  { patron: /\b([ÑN]U[ÑN]OA|PROVIDENCIA|LAS\s+CONDES|LA\s+REINA|VITACURA|MACUL|PE[ÑN]ALOL[EÉ]N)\b/i, nombre: 'Sector Oriente (RM)', esRM: true },
+  { patron: /\b([ÑN]U[ÑN]OA|PROVIDENCIA|LAS\s+CONDES|LA\s+REINA|VITACURA|LO\s+BARNECHEA|MACUL|PE[ÑN]ALOL[EÉ]N)\b/i, nombre: 'Sector Oriente (RM)', esRM: true },
   { patron: /\b(PUDAHUEL|ESTACI[OÓ]N\s+CENTRAL|CERRILLOS|QUINTA\s+NORMAL|LO\s+PRADO|CERRO\s+NAVIA)\b/i, nombre: 'Sector Poniente (RM)', esRM: true },
-  { patron: /\b(SANTIAGO|CENTRO|DIEZ\s+DE\s+JULIO|10\s+DE\s+JULIO)\b/i, nombre: 'Santiago Centro (RM)', esRM: true },
-  { patron: /\b(SAN\s+MIGUEL|SAN\s+JOAQU[IÍ]N|LA\s+GRANJA|LA\s+PINTANA|SAN\s+RAM[OÓ]N)\b/i, nombre: 'San Miguel / Sur RM', esRM: true },
+  { patron: /\b(SANTIAGO|SANTIAGO\s+CENTRO|DIEZ\s+DE\s+JULIO|10\s+DE\s+JULIO)\b/i, nombre: 'Santiago Centro (RM)', esRM: true },
+  { patron: /\b(SAN\s+MIGUEL|SAN\s+JOAQU[IÍ]N|LA\s+GRANJA|LA\s+PINTANA|SAN\s+RAM[OÓ]N|PEDRO\s+AGUIRRE\s+CERDA)\b/i, nombre: 'San Miguel / Sur RM', esRM: true },
   { patron: /\b(EL\s+BOSQUE|LO\s+ESPEJO)\b/i, nombre: 'El Bosque (RM)', esRM: true },
   { patron: /\b(LA\s+FLORIDA)\b/i, nombre: 'La Florida (RM)', esRM: true },
-  { patron: /\b(ISLA\s+DE\s+MAIPO|TALAGANTE|BUIN|PAINE|MELIPILLA|PE[ÑN]AFLOR|PADRE\s+HURTADO)\b/i, nombre: 'Periferia Sur-Poniente RM', esRM: true },
-  { patron: /\b(RANCAGUA|MACHAL[IÍ]|SAN\s+FERNANDO|RENGO|SANTA\s+CRUZ)\b/i, nombre: 'Rancagua / O’Higgins (VI Región)', esRM: false },
-  { patron: /\b(LA\s+SERENA|COQUIMBO|OVALLE|ILLAPEL|VICU[ÑN]A)\b/i, nombre: 'La Serena / Coquimbo / Ovalle (IV Región)', esRM: false },
-  { patron: /\b(VALLENAR)\b/i, nombre: 'Vallenar (III Región de Atacama)', esRM: false },
-  { patron: /\b(COPIAP[OÓ]|CALDERA|CHA[ÑN]ARAL)\b/i, nombre: 'Copiapó (III Región de Atacama)', esRM: false },
-  { patron: /\b(ANTOFAGASTA|CALAMA|TOCOPILLA|MEJILLONES)\b/i, nombre: 'Antofagasta / Calama (II Región)', esRM: false },
-  { patron: /\b(CONCEPCI[OÓ]N|TALCAHUANO|CORONEL|CHIGUAYANTE|LOS\s+[AÁ]NGELES|SAN\s+PEDRO\s+DE\s+LA\s+PAZ)\b/i, nombre: 'Concepción / Biobío (VIII Región)', esRM: false },
-  { patron: /\b(PUERTO\s+MONTT|PUERTO\s+VARAS|OSORNO|VALDIVIA|CASTRO|ANCUD|CHILO[EÉ])\b/i, nombre: 'Sur / Los Lagos (X Región)', esRM: false },
-  { patron: /\b(TEMUCO|VILLARRICA|PUC[OÓ]N|ANGOL)\b/i, nombre: 'Temuco / Araucanía (IX Región)', esRM: false },
-  { patron: /\b(VALPARA[IÍ]SO|VI[NÑ]A\s+DEL\s+MAR|QUILPU[EÉ]|VILLA\s+ALEMANA|SAN\s+ANTONIO|QUILLOTA|LOS\s+ANDES|SAN\s+FELIPE)\b/i, nombre: 'Valparaíso / Viña del Mar (V Región)', esRM: false },
-  { patron: /\b(CURIC[OÓ]|TALCA|LINARES|CHILL[AÁ]N|CONSTITUCI[OÓ]N)\b/i, nombre: 'Maule / Ñuble (VII-XVI Región)', esRM: false },
-  { patron: /\b(IQUIQUE|ALTO\s+HOSPICIO|ARICA)\b/i, nombre: 'Norte Grande (I-XV Región)', esRM: false },
-  { patron: /\b(COYHAIQUE|PUERTO\s+AYS[EÉ]N|PUNTA\s+ARENAS|PUERTO\s+NATALES)\b/i, nombre: 'Zona Austral (XI-XII Región)', esRM: false },
+  { patron: /\b(ISLA\s+DE\s+MAIPO|TALAGANTE|EL\s+MONTE|BUIN|PAINE|MELIPILLA|CURACAV[IÍ]|PE[ÑN]AFLOR|PADRE\s+HURTADO|CALERA\s+DE\s+TANGO|MAR[IÍ]A\s+PINTO|ALHU[EÉ]|SAN\s+PEDRO)\b/i, nombre: 'Periferia Sur-Poniente RM', esRM: true },
+  { patron: /\b(RANCAGUA|MACHAL[IÍ]|SAN\s+FERNANDO|RENGO|SANTA\s+CRUZ|GRANEROS|MOSTAZAL|SAN\s+FRANCISCO\s+DE\s+MOSTAZAL|REQU[IÍ]NOA|CHIMBARONGO|SAN\s+VICENTE|PEUMO|LAS\s+CABRAS|PICHILEMU|DO[ÑN]IHUE|COLTAUCO|CODEGUA|OLIVAR|MALLOA|QUINTA\s+DE\s+TILCOCO|NANCAGUA|PALMILLA|PERALILLO|LOLOL|LITUECHE|NAVIDAD)\b/i, nombre: 'VI Región de O’Higgins', esRM: false },
+  { patron: /\b(LA\s+SERENA|COQUIMBO|OVALLE|ILLAPEL|VICU[ÑN]A|SALAMANCA|LOS\s+VILOS|MONTE\s+PATRIA|COMBARBAL[AÁ]|ANDACOLLO|PUNITAQUI|CANELA)\b/i, nombre: 'IV Región de Coquimbo', esRM: false },
+  { patron: /\b(VALLENAR|HUASCO|FREIRINA|ALTO\s+DEL\s+CARMEN)\b/i, nombre: 'III Región de Atacama', esRM: false },
+  { patron: /\b(COPIAP[OÓ]|CALDERA|CHA[ÑN]ARAL|TIERRA\s+AMARILLA|DIEGO\s+DE\s+ALMAGRO|EL\s+SALVADOR|BAH[IÍ]A\s+INGLESA)\b/i, nombre: 'III Región de Atacama', esRM: false },
+  { patron: /\b(ANTOFAGASTA|CALAMA|TOCOPILLA|MEJILLONES|TALTAL|SAN\s+PEDRO\s+DE\s+ATACAMA|MAR[IÍ]A\s+ELENA|SIERRA\s+GORDA)\b/i, nombre: 'II Región de Antofagasta', esRM: false },
+  { patron: /\b(CONCEPCI[OÓ]N|TALCAHUANO|HUALP[EÉ]N|CORONEL|LOTA|CHIGUAYANTE|LOS\s+[AÁ]NGELES|SAN\s+PEDRO\s+DE\s+LA\s+PAZ|PENCO|TOM[EÉ]|ARAUCO|CURANILAHUE|LEBU|CA[ÑN]ETE|MULCH[EÉ]N|NACIMIENTO|LAJA|CABRERO|YUMBEL|SANTA\s+JUANA)\b/i, nombre: 'VIII Región del Biobío', esRM: false },
+  { patron: /\b(PUERTO\s+MONTT|PUERTO\s+VARAS|OSORNO|VALDIVIA|LA\s+UNI[OÓ]N|R[IÍ]O\s+BUENO|PANGUIPULLI|PAILLACO|LOS\s+LAGOS|LANCO|MARIQUINA|FUTRONO|CASTRO|ANCUD|QUELL[OÓ]N|CHILO[EÉ]|CALBUCO|LLANQUIHUE|FRUTILLAR|PURRANQUE|R[IÍ]O\s+NEGRO|PUERTO\s+AYSEN|CHONCHI|DALCAHUE)\b/i, nombre: 'Sur / Los Ríos y Los Lagos', esRM: false },
+  { patron: /\b(TEMUCO|PADRE\s+LAS\s+CASAS|VILLARRICA|PUC[OÓ]N|ANGOL|VICTORIA|LAUTARO|NUEVA\s+IMPERIAL|CARAHUE|PITRUFQU[EÉ]N|COLLIPULLI|TRAIGU[EÉ]N|CURACAUT[IÍ]N|LONCOCHE|FREIRE|VILC[UÚ]N|CUNCO|GORBEA|PUR[EÉ]N)\b/i, nombre: 'IX Región de La Araucanía', esRM: false },
+  { patron: /\b(LIMACHE|OLMU[EÉ]|QUILPU[EÉ]|VILLA\s+ALEMANA|QUILLOTA|LA\s+CALERA|CALERA|LA\s+CRUZ|HIJUELAS|NOGALES|EL\s+MEL[OÓ]N|VALPARA[IÍ]SO|VI[NÑ]A\s+DEL\s+MAR|CONC[OÓ]N|RE[ÑN]ACA|PLACILLA|CURAUMA|CASABLANCA|QUINTERO|PUCHUNCAV[IÍ]|MAITENCILLO|HORC[OÓ]N|SAN\s+ANTONIO|LLOLLEO|CARTAGENA|EL\s+QUISCO|EL\s+TABO|ALGARROBO|SANTO\s+DOMINGO|LOS\s+ANDES|SAN\s+ESTEBAN|CALLE\s+LARGA|RINCONADA|SAN\s+FELIPE|LLAY\s+LLAY|LLAILLAY|CATEMU|PANQUEHUE|PUTAENDO|SANTA\s+MAR[IÍ]A|LA\s+LIGUA|CABILDO|PAPUDO|ZAPALLAR|PETORCA|CHINCOLCO)\b/i, nombre: 'V Región de Valparaíso', esRM: false },
+  { patron: /\b(CURIC[OÓ]|MOLINA|TENO|ROMERAL|RAUCO|SAGRADA\s+FAMILIA|HUALA[ÑN][EÉ]|LICANT[EÉ]N|VICHUQU[EÉ]N|TALCA|MAULE|SAN\s+CLEMENTE|SAN\s+JAVIER|VILLA\s+ALEGRE|CONSTITUCI[OÓ]N|CAUQUENES|LINARES|PARRAL|LONGAV[IÍ]|COLB[UÚ]N|YERBAS\s+BUENAS|RETIRO\s+MAULE|CHILL[AÁ]N|CHILL[AÁ]N\s+VIEJO|SAN\s+CARLOS|BULNES|YUNGAY|QUIRIHUE|COIHUECO|QUILL[OÓ]N|EL\s+CARMEN|SAN\s+IGNACIO|PINTO|COELEMU)\b/i, nombre: 'Maule / Ñuble', esRM: false },
+  { patron: /\b(IQUIQUE|ALTO\s+HOSPICIO|POZO\s+ALMONTE|PICA|HUARA|ARICA|PUTRE)\b/i, nombre: 'Norte Grande', esRM: false },
+  { patron: /\b(COYHAIQUE|COIHAIQUE|PUERTO\s+AYS[EÉ]N|CHILE\s+CHICO|COCHRANE|CISNES|PUNTA\s+ARENAS|PUERTO\s+NATALES|PORVENIR|PUERTO\s+WILLIAMS)\b/i, nombre: 'Zona Austral', esRM: false },
 ];
 
 const STOPWORDS_BUSQUEDA = new Set([
@@ -904,6 +904,27 @@ const STOPWORDS_BUSQUEDA = new Set([
   'ENVIAME',
   'MOSTRAME',
   'MUESTRAME',
+  'CALCULA',
+  'CALCULAR',
+  'CALCULO',
+  'CALCULE',
+  'ENVIO',
+  'ENVIOS',
+  'ENVIAR',
+  'DESPACHO',
+  'DESPACHOS',
+  'DESPACHAR',
+  'DOMICILIO',
+  'STARKEN',
+  'CHILEXPRESS',
+  'BLUE',
+  'EXPRESS',
+  'REGION',
+  'REGIONES',
+  'COMUNA',
+  'CIUDAD',
+  'HACIA',
+  'HASTA',
 ]);
 
 /**
@@ -1220,10 +1241,24 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
   if (vehiculo?.patente) ignorar.add(vehiculo.patente.toUpperCase());
   if (vehiculo?.anio) ignorar.add(String(vehiculo.anio));
   if (vehiculo?.vin) ignorar.add(vehiculo.vin.toUpperCase());
+  if (vehiculo?.motor) {
+    for (const mTok of String(vehiculo.motor).toUpperCase().split(/\s+/)) {
+      if (mTok) ignorar.add(mTok);
+    }
+  }
 
-  const tokensTodo = upper
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  // Ignorar nombres de comunas/ciudades presentes en el mensaje para que no contaminen la búsqueda del repuesto
+  const upperSinTilde = upper.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const c of COMUNAS_Y_CIUDADES_CHILE) {
+    const rx = new RegExp(c.patron.source, 'gi');
+    for (const m of upperSinTilde.matchAll(rx)) {
+      for (const w of String(m[0] || '').split(/\s+/)) {
+        if (w) ignorar.add(w.toUpperCase());
+      }
+    }
+  }
+
+  const tokensTodo = upperSinTilde
     .replace(/[^A-Z0-9.\s-]/g, ' ')
     .split(/\s+/)
     .map((tok) => tok.replace(/^[.-]+|[.-]+$/g, ''))
@@ -1234,6 +1269,7 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
         (tok) =>
           !ignorar.has(tok) &&
           !/^\d{4}$/.test(tok) &&
+          !/^\d\.\d(?:T|L|TD|TDI|HDI)?$/i.test(tok) &&
           (tok.length >= 3 || tok === 'LH' || tok === 'RH')
       )
     )
@@ -1367,6 +1403,35 @@ function detectarComunaOModalidadEntrega(texto = '') {
         nombre: nombreVisible,
       };
       break;
+    }
+  }
+
+  // Fallback: si el cliente escribió "Envío a <Localidad>" o "Despacho a <Localidad>" con una localidad no listada arriba
+  if (!comunaDetectada) {
+    const matchLocalidad = limpio.match(
+      /\b(?:ENV[IÍ]O|DESPACH[OA]R?|ENVIAR|MANDAR)\s+(?:A|PARA|HACIA|HASTA)\s+(?:LA\s+COMUNA\s+DE\s+|LA\s+CIUDAD\s+DE\s+)?([A-Za-zÁÉÍÓÚáéíóúÑñ]{3,18}(?:\s+[A-Za-zÁÉÍÓÚáéíóúÑñ]{2,18})?)(?=\s+(?:DE|DEL|PARA|POR|CON|Y|CUANTO|VALE|SALE)\b|$|[?.,!])/i
+    );
+    if (matchLocalidad) {
+      const candidatoLoc = matchLocalidad[1].trim();
+      const candNorm = candidatoLoc
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (
+        !/\b(REGION|REGIONES|DOMICILIO|CASA|DIRECCION|SUCURSAL|TIENDA|BODEGA|LOCAL|MOSTRADOR|CHILE|TODO\s+CHILE|MI\s+CASA|MI\s+DIRECCION)\b/.test(
+          candNorm
+        ) &&
+        !contieneRepuestoRealOCodigo(candidatoLoc, [candNorm])
+      ) {
+        const capLoc = candidatoLoc
+          .toLowerCase()
+          .replace(/(?:^|\s)\S/g, (l) => l.toUpperCase());
+        comunaDetectada = {
+          patron: null,
+          nombre: `${capLoc} (Regiones)`,
+          esRM: false,
+        };
+      }
     }
   }
 
@@ -2096,16 +2161,50 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
   // ─── PASO 0.D: SELECCIÓN DE COMUNA / RETIRO EN BODEGA VS DESPACHO ──────────
   const infoEntrega = detectarComunaOModalidadEntrega(textoBruto);
+  if (infoEntrega.comunaDetectada?.nombre) {
+    sesion.comunaCliente = infoEntrega.comunaDetectada.nombre;
+  }
   const infoRepuestoParaEntrega = extraerRepuestoYCategoria(textoBruto, sesion.vehiculoContexto);
-  const mencionaPiezaNuevaEnEntrega = contieneRepuestoRealOCodigo(
+  const mencionaPiezaBrutaEnEntrega = contieneRepuestoRealOCodigo(
     textoBruto,
     infoRepuestoParaEntrega.tokensRepuesto
   );
 
+  // Si el cliente dice "Calcula envío a Limache de cinta de airbag" y esa pieza YA está en su carrito cotizado,
+  // no es una pieza nueva: filtramos su carrito a esa pieza específica y calculamos el despacho referencial de inmediato.
+  const tokensPiezaEntrega = infoRepuestoParaEntrega.tokensRepuesto || [];
+  const itemsCarritoCoincidentes =
+    tokensPiezaEntrega.length > 0 && carritoActual.length > 0
+      ? carritoActual.filter((it) => {
+          const nomNorm = String(it.nombre || '')
+            .toUpperCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          return tokensPiezaEntrega.some((tok) => nomNorm.includes(tok));
+        })
+      : [];
+  const pideEnvioDeItemYaCotizado =
+    mencionaPiezaBrutaEnEntrega &&
+    itemsCarritoCoincidentes.length > 0 &&
+    tokensPiezaEntrega.every((tok) =>
+      itemsCarritoCoincidentes.some((it) =>
+        String(it.nombre || '')
+          .toUpperCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .includes(tok)
+      )
+    );
+
+  if (pideEnvioDeItemYaCotizado && itemsCarritoCoincidentes.length < carritoActual.length) {
+    carritoActual = itemsCarritoCoincidentes;
+  }
+
+  const mencionaPiezaNuevaEnEntrega = mencionaPiezaBrutaEnEntrega && !pideEnvioDeItemYaCotizado;
+
   if (
     infoEntrega.esMensajeEntrega &&
     !mencionaPiezaNuevaEnEntrega &&
-    carritoActual.length > 0 &&
     modoForzado === 'auto'
   ) {
     const nombreComuna =
@@ -2114,6 +2213,41 @@ export async function ejecutarCascadaAgenteOmnicanal({
       infoEntrega.modalidadPreferida === 'retiro_bodega'
         ? 'retiro_bodega'
         : 'despacho_domicilio';
+
+    if (carritoActual.length === 0) {
+      const cotRefSinCarro = cotizarDespachoAnticipado({
+        direccionOComuna: nombreComuna,
+        itemsCarrito: [],
+        nodosActivos: nodosDespachoActivos,
+        modalidad: modalidad === 'retiro_bodega' ? 'Retiro en tienda' : 'Despacho a domicilio',
+      });
+      const respuestaSinCarro =
+        modalidad === 'retiro_bodega'
+          ? `📍 **Retiro en nuestra sucursal (Enrique Olivares 224, La Florida — $0 costo de envío)** previa compra y coordinación.\nCuéntame qué **repuesto** necesitas y la **patente** (o marca, modelo y año) de tu vehículo para cotizarte al instante.`
+          : `🚚 **Valores referenciales de despacho a ${nombreComuna}** (${cotRefSinCarro.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express):\n` +
+            `• **Repuestos pequeños / livianos (Talla XS–S, ej. filtros, bujías, cinta airbag, pastillas):** **~$${Number(cotRefSinCarro.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRefSinCarro.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}**)\n` +
+            `• **Repuestos medianos (Talla M, ej. discos, amortiguadores, radiador):** **~$7.990 a $11.990 IVA inc.**\n\n` +
+            `Cuéntame qué **repuesto** necesitas y para qué **vehículo** (patente o marca, modelo y año) para darte el precio exacto junto con el envío.`;
+
+      return {
+        vehiculoDetectado: sesion.vehiculoContexto || null,
+        carritoCotizado: [],
+        comunaCliente: nombreComuna,
+        modalidadEntrega: modalidad,
+        pedidoActivo: sesion.pedidoActivo || null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto: respuestaSinCarro,
+        trazaCascada: {
+          accionTomada: 'cotizacion_directa',
+          vehiculoDetectado: sesion.vehiculoContexto || null,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [],
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
 
     const totalIva = carritoActual.reduce((acc, it) => acc + Number(it.precioVentaConIva || 0), 0);
     const ultItem = carritoActual[carritoActual.length - 1];
@@ -2129,6 +2263,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
       itemsCarrito: carritoActual,
     });
     const costoEnvioRef = Number(cotizacionRef.costoDespachoConIva || 0);
+    const rangoRefTxt = cotizacionRef.rangoReferencialTexto
+      ? ` (rango referencial **${cotizacionRef.rangoReferencialTexto}**)`
+      : '';
 
     let respuestaTexto = '';
     if (modalidad === 'retiro_bodega') {
@@ -2139,9 +2276,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `👉 ${ultItem?.urlProductoWoo}`;
     } else {
       respuestaTexto =
-        `🚚 **Valor referencial de envío a ${nombreComuna}:** **$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.** (${cotizacionRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
-        `• **Repuesto (${nombreLimpioUlt}):** $${totalIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **$${(totalIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**\n` +
-        `👉 Al comprar directamente en el link de la página se calculará tu despacho y fecha de entrega: ${ultItem?.urlProductoWoo}`;
+        `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express).\n` +
+        `• **Repuesto (${nombreLimpioUlt}):** $${totalIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**\n` +
+        `👉 Al comprar directamente en el link de la página se calculará tu despacho exacto y fecha de entrega: ${ultItem?.urlProductoWoo}`;
     }
 
     return {
@@ -2400,8 +2537,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
             (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
         } else {
           hechoBase =
-            `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**).\n` +
-            `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor exacto del envío ahora mismo?`;
+            `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):\n` +
+            `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
+            `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
+            `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
+            `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
         }
       } else if (preguntaPorEnvio) {
         if (sesion.comunaCliente && carritoActual.length > 0) {
@@ -2412,26 +2552,48 @@ export async function ejecutarCascadaAgenteOmnicanal({
             modalidad: 'Despacho a domicilio',
           });
           const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+          const rangoTxt = cotRef.rangoReferencialTexto
+            ? ` (rango referencial **${cotRef.rangoReferencialTexto}**)`
+            : '';
           const totalRepuestosIva = carritoActual.reduce(
             (acc, it) => acc + Number(it.precioVentaConIva || 0),
             0
           );
           const ultItemEnv = carritoActual[carritoActual.length - 1];
           hechoBase =
-            `🚚 **Valor de envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
-            `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
+            `🚚 **Valor referencial de envío a ${sesion.comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
+            `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
             (ultItemEnv?.urlProductoWoo
               ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
               : '');
         } else {
+          const cotRmRef = cotizarDespachoAnticipado({
+            direccionOComuna: 'Santiago Centro (RM)',
+            itemsCarrito: carritoActual,
+            nodosActivos: nodosDespachoActivos,
+            modalidad: 'Despacho a domicilio',
+          });
+          const cotCentroRef = cotizarDespachoAnticipado({
+            direccionOComuna: 'Valparaíso (V Región)',
+            itemsCarrito: carritoActual,
+            nodosActivos: nodosDespachoActivos,
+            modalidad: 'Despacho a domicilio',
+          });
+          const cotRegRef = cotizarDespachoAnticipado({
+            direccionOComuna: 'Concepción (VIII Región)',
+            itemsCarrito: carritoActual,
+            nodosActivos: nodosDespachoActivos,
+            modalidad: 'Despacho a domicilio',
+          });
           hechoBase =
-            `🚚 **Tiempos y valores de envío / despacho:**\n` +
-            `• **Santiago (RM):** Despacho rápido en **24 a 48 hrs hábiles** (${prom.textoDespachoSantiago}).\n` +
-            `• **Regiones:** Despachamos en **24 hrs hábiles** desde bodega y el transporte (Starken / Chilexpress / Blue Express) demora **1 a 3 días hábiles** según tu ciudad.\n` +
+            `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
+            `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
+            `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
+            `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
             (carritoActual.length > 0
               ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
               : '\n') +
-            `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor exacto ahora mismo?`;
+            `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor referencial de tu comuna ahora mismo?`;
         }
       } else {
         hechoBase =
@@ -2652,6 +2814,38 @@ export async function ejecutarCascadaAgenteOmnicanal({
       'PORTALON',
       'PIOLA',
       'INYECTOR',
+      'CINTA',
+      'AIRBAG',
+      'TELECOMANDO',
+      'SENSOR',
+      'SONDA',
+      'MULTIPLE',
+      'CONDENSADOR',
+      'ELECTROVENTILADOR',
+      'COMPRESOR',
+      'VOLANTE',
+      'CIGUENAL',
+      'EJE',
+      'CARDAN',
+      'DIFERENCIAL',
+      'SERVOFRENO',
+      'PALIER',
+      'SEMIEJE',
+      'TRIPOIDE',
+      'HORQUILLA',
+      'PRENSA',
+      'ESPIRAL',
+      'INTERCOOLER',
+      'TURBO',
+      'CABLE',
+      'CILINDRO',
+      'CHAPA',
+      'BISAGRA',
+      'PARABRISAS',
+      'LUNETA',
+      'PISADERA',
+      'REJILLA',
+      'GRILLA',
     ];
     const skuBuscadoExplicito =
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
@@ -3029,6 +3223,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         urlCarroUnificado: linksCarroCotizacion?.urlCarroUnificado || null,
         notaRespuestasPrevias,
         notaAprendida,
+        comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -3650,6 +3845,8 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
       fotoUrl = '',
       patente = '',
       modoForzado = 'auto',
+      modoEnvio = 'auto', // 'auto' | 'ejecutivo_whatsapp' | 'simular_cliente'
+      actualizarEstadoSesion = null,
     } = req.body;
 
     if (!String(texto).trim() && !String(transcripcionAudio).trim() && !String(fotoUrl).trim()) {
@@ -3667,6 +3864,57 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
 
     const sesion = { id: snap.id, ...snap.data() };
     const now = new Date().toISOString();
+    const textoLimpio = String(texto || '').trim();
+
+    // Si un ejecutivo humano responde desde el panel hacia una sesión real de WhatsApp (o escribe "te hablaremos por privado / danos unos minutos"),
+    // enviarlo al WhatsApp del cliente como respuesta del equipo en vez de simular que el cliente se habló a sí mismo.
+    const pareceMensajeEjecutivo =
+      id.startsWith('wsp_') &&
+      modoEnvio !== 'simular_cliente' &&
+      /\b(te\s+hablaremos\s+por\s+privado|danos\s+unos\s+minutos|te\s+escribimos|te\s+contactamos|te\s+enviamos\s+el\s+link|soy\s+ejecutivo|equipo\s+de\s+facil\s*repuestos)\b/i.test(
+        textoLimpio
+      );
+
+    if (modoEnvio === 'ejecutivo_whatsapp' || pareceMensajeEjecutivo) {
+      let resultadoMeta = null;
+      if (sesion.clienteTelefono) {
+        resultadoMeta = await enviarRespuestaClienteMetaWhatsapp({
+          telefonoCliente: sesion.clienteTelefono,
+          textoRespuesta: textoLimpio,
+        }).catch((e) => ({ enviado: false, error: e.message }));
+      }
+      const msgEjecutivo = {
+        id: `msg-ejec-${Date.now()}`,
+        autor: 'agente_ia',
+        esEjecutivoHumano: true,
+        texto: textoLimpio,
+        creadoEn: now,
+        trazaCascada: {
+          accionTomada: 'respuesta_ejecutivo_humano',
+          enviadoMetaWhatsapp: Boolean(resultadoMeta?.enviado),
+        },
+      };
+      const mensajesBase = Array.isArray(actualizarEstadoSesion?.mensajes)
+        ? actualizarEstadoSesion.mensajes
+        : sesion.mensajes || [];
+      const camposEjec = {
+        ...(actualizarEstadoSesion || {}),
+        estado: 'activa',
+        archivadaEnBandeja: false,
+        mensajes: [...mensajesBase, msgEjecutivo],
+        updatedAt: now,
+      };
+      await docRef.update(camposEjec);
+      return res.json({
+        success: true,
+        data: {
+          sesion: { ...sesion, ...camposEjec },
+          mensajeAgente: msgEjecutivo,
+          trazaCascada: msgEjecutivo.trazaCascada,
+          resultadoMeta,
+        },
+      });
+    }
 
     const msgCliente = {
       id: `msg-cli-${Date.now()}`,

@@ -846,6 +846,38 @@ export default function AgenteOmnicanal() {
     }
   };
 
+  const enviarRespuestaEjecutivoWhatsapp = async () => {
+    if (!sesionActiva) return;
+    const texto = textoMensaje.trim();
+    if (!texto) {
+      notify('Escribe la respuesta que deseas enviar al WhatsApp del cliente', 'error');
+      return;
+    }
+    try {
+      setEnviandoMensaje(true);
+      const res = await api.post<
+        ApiResponse<{
+          sesion: SesionAgenteOmnicanal;
+          trazaCascada: TrazaCascadaAgente;
+        }>
+      >(`/agente-omnicanal/sesiones/${sesionActiva.id}/mensaje`, {
+        texto,
+        modoEnvio: 'ejecutivo_whatsapp',
+      });
+      if (res.success && res.data) {
+        setSesiones((prev) =>
+          prev.map((s) => (s.id === sesionActiva.id ? res.data!.sesion : s))
+        );
+        setTextoMensaje('');
+        notify('Mensaje enviado al WhatsApp del cliente como ejecutivo', 'success');
+      }
+    } catch (err) {
+      notify((err as Error).message || 'Error al enviar mensaje al cliente', 'error');
+    } finally {
+      setEnviandoMensaje(false);
+    }
+  };
+
   const copiarAlPortapapeles = (texto: string, etiqueta: string) => {
     navigator.clipboard
       .writeText(texto)
@@ -2350,8 +2382,27 @@ export default function AgenteOmnicanal() {
                         ? 'Procesando...'
                         : mensajesEnBuffer.length > 0
                           ? `Sumar (${segundosRestantesBuffer}s) →`
-                          : 'Enviar →'}
+                          : sesionActiva.id.startsWith('wsp_')
+                            ? 'Simular Cliente →'
+                            : 'Enviar →'}
                     </button>
+                    {sesionActiva.id.startsWith('wsp_') && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{
+                          background: '#059669',
+                          color: '#fff',
+                          borderColor: '#059669',
+                          whiteSpace: 'nowrap',
+                        }}
+                        disabled={enviandoMensaje}
+                        onClick={() => void enviarRespuestaEjecutivoWhatsapp()}
+                        title="Envía este mensaje directo al WhatsApp del cliente como ejecutivo humano"
+                      >
+                        📲 Responder WSP
+                      </button>
+                    )}
                   </div>
 
                   <div className={styles.composerTopRow}>

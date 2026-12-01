@@ -229,6 +229,21 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
+  // 3.B ¿Pregunta si hay algún descuento, rebaja, oferta o último precio?
+  if (
+    /\b(descuento|descuentos|rebaja|ultimo\s+precio|precio\s+final|mas\s+barato|alguna\s+atencion|atencion|oferta|promocion)\b/.test(
+      limpio
+    )
+  ) {
+    return (
+      `El valor publicado de **$${precioIva} IVA inc.** para el **${nombreCorto}** (\`${item.skuPublicoFrp}\`) ya tiene aplicado nuestro **precio directo de tienda online** (con IVA incluido y 3 meses de garantía).\n` +
+      (carritoCotizado.length > 1
+        ? `💡 Si llevas ambos repuestos en el mismo pedido, ahorras pagando **un solo despacho consolidado**.\n`
+        : '') +
+      `👉 Puedes comprarlo directo aquí: ${item.urlProductoWoo}`
+    );
+  }
+
   // 4. ¿Está confirmando explícitamente el modelo/motor/submodelo/transmisión de su auto o preguntando si le sirve/calza?
   const marcaLower = String(vehiculo?.marca || '').toLowerCase();
   const repiteMarcaVehiculo = Boolean(marcaLower && marcaLower !== 'multimarca' && limpio.includes(marcaLower));
@@ -353,7 +368,13 @@ export function construirRespuestaAgente1Recepcion({
     const refProd = item
       ? `tu **${formatearNombreProductoParaVehiculoCliente(item.nombre)}** (\`${item.skuPublicoFrp}\`)`
       : 'tu repuesto';
-    return `¡Claro que sí! 🚚 Despachamos a todo Santiago y a todas las regiones de Chile.\n¿A qué **ciudad o comuna** necesitas el envío de ${refProd} para darte el valor exacto?`;
+    return (
+      `¡Claro que sí! 🚚 Despachamos a todo Santiago y regiones con estos **valores referenciales de envío**:\n` +
+      `• **Santiago (RM):** entre **$3.990 y $6.990 IVA inc.** referencial (24 a 48 hrs).\n` +
+      `• **Zona Centro (V, VI, VII y IV Región):** alrededor de **$4.990 a $7.990 IVA inc.** referencial (24 a 48 hrs hábiles).\n` +
+      `• **Zona Sur y Norte:** alrededor de **$5.990 a $10.490 IVA inc.** referencial (vía Starken / Blue Express).\n` +
+      `¿A qué **comuna o ciudad** necesitas el envío de ${refProd} para darte el valor referencial de tu localidad?`
+    );
   }
 
   if (intencion === 'MODIFICAR_DIRECCION_ENVIO') {

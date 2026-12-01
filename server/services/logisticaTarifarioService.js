@@ -233,8 +233,33 @@ const MACROZONAS_REGIONES = {
       "los andes",
       "san felipe",
       "limache",
+      "olmue",
+      "olmué",
       "casablanca",
       "la ligua",
+      "la cruz",
+      "hijuelas",
+      "nogales",
+      "quintero",
+      "puchuncavi",
+      "algarrobo",
+      "el quisco",
+      "el tabo",
+      "cartagena",
+      "santo domingo",
+      "llay llay",
+      "llay-llay",
+      "catemu",
+      "panquehue",
+      "putaendo",
+      "santa maria",
+      "san esteban",
+      "calle larga",
+      "rinconada",
+      "cabildo",
+      "papudo",
+      "zapallar",
+      "petorca",
       "rancagua",
       "machali",
       "san fernando",
@@ -242,6 +267,17 @@ const MACROZONAS_REGIONES = {
       "santa cruz",
       "san vicente",
       "graneros",
+      "mostazal",
+      "doñihue",
+      "donihue",
+      "coltauco",
+      "requinoa",
+      "peumo",
+      "las cabras",
+      "pichidegua",
+      "nancagua",
+      "lolol",
+      "peralillo",
       "pichilemu",
       "chimbarongo",
       "talca",
@@ -251,6 +287,16 @@ const MACROZONAS_REGIONES = {
       "cauquenes",
       "parral",
       "molina",
+      "teno",
+      "romeral",
+      "sagrada familia",
+      "hualañe",
+      "hualane",
+      "licanten",
+      "vichuquen",
+      "colbun",
+      "longavi",
+      "villa alegre",
       "san javier",
       "san clemente",
       "la serena",
@@ -260,6 +306,10 @@ const MACROZONAS_REGIONES = {
       "los vilos",
       "vicuna",
       "vicuña",
+      "andacollo",
+      "combarbala",
+      "monte patria",
+      "punitaqui",
       "salamanca",
       "quinta region",
       "sexta region",
@@ -461,7 +511,7 @@ function clasificarTallaLogisticaRepuesto(item = {}) {
   }
   // 4. XS — Sobre / Caja Mini
   else if (
-    /\b(sensor|bujia|reten|termostato|chapa|manilla|interruptor|switch|rele|relay|fusible|ampolleta|bulbo|foco led|filtro de aceite|filtro aceite|filtro combustible|filtro bencina|filtro petroleo|tapa radiador|tapa aceite|emblema|logo|clip|broche|goma barra|buje|bieleta|terminal direccion|terminal de direccion|rotula|bulbo temperatura|valvula pcv|valvula iac|inyector|bobina encendido|bobina|cable bujia|piola|cilindro puerta|llave)\b/.test(
+    /\b(sensor|bujia|reten|termostato|chapa|manilla|interruptor|switch|rele|relay|fusible|ampolleta|bulbo|foco led|filtro de aceite|filtro aceite|filtro combustible|filtro bencina|filtro petroleo|tapa radiador|tapa aceite|tapa termostato|emblema|logo|clip|broche|goma barra|buje|bieleta|terminal direccion|terminal de direccion|rotula|bulbo temperatura|valvula pcv|valvula iac|inyector|bobina encendido|bobina|cable bujia|piola|cilindro puerta|llave|cinta airbag|cinta|telecomando|alzavidrio|correa)\b/.test(
       texto
     )
   ) {
@@ -859,13 +909,32 @@ function cotizarDespachoAnticipado({
   const destino = resolverZonaDestinoYHub(direccionOComuna, nodosActivos);
   const talla = volumetria.tallaConsolidada;
 
+  const refRmMin = TARIFAS_RM_ANILLOS[1].preciosPorTalla[talla] || 3990;
+  const refRmMax = TARIFAS_RM_ANILLOS[3].preciosPorTalla[talla] || 6990;
+  const refCentro = MACROZONAS_REGIONES.ZONA_CENTRO.preciosPorTalla[talla] || 6490;
+  const refSur = MACROZONAS_REGIONES.ZONA_SUR.preciosPorTalla[talla] || 7990;
+  const refNorte = MACROZONAS_REGIONES.ZONA_NORTE.preciosPorTalla[talla] || 10490;
+
+  const resumenPreciosReferencialesNacional = {
+    talla,
+    santiagoRangoTexto: `$${refRmMin.toLocaleString("es-CL")} a $${refRmMax.toLocaleString("es-CL")} IVA inc.`,
+    zonaCentroTexto: `~$${refCentro.toLocaleString("es-CL")} IVA inc.`,
+    zonaSurNorteTexto: `~$${refSur.toLocaleString("es-CL")} a $${refNorte.toLocaleString("es-CL")} IVA inc.`,
+  };
+
   if (destino.esRegionMetropolitana) {
     const defAnillo = TARIFAS_RM_ANILLOS[destino.anillo] || TARIFAS_RM_ANILLOS[2];
     const costo = defAnillo.preciosPorTalla[talla] || defAnillo.preciosPorTalla.S;
+    const minRef = Math.max(3990, costo - 1000);
+    const maxRef = costo + 1500;
 
     return {
       modalidad: "Despacho a domicilio",
       costoDespachoConIva: costo,
+      rangoReferencialMin: minRef,
+      rangoReferencialMax: maxRef,
+      rangoReferencialTexto: `$${minRef.toLocaleString("es-CL")} a $${maxRef.toLocaleString("es-CL")} IVA inc.`,
+      resumenPreciosReferencialesNacional,
       esPrepagado: true,
       esRegionMetropolitana: true,
       anillo: defAnillo.anillo,
@@ -885,10 +954,16 @@ function cotizarDespachoAnticipado({
     MACROZONAS_REGIONES[destino.macrozona] || MACROZONAS_REGIONES.ZONA_SUR;
   const costoRegion =
     defMacrozona.preciosPorTalla[talla] || defMacrozona.preciosPorTalla.S;
+  const minRefReg = Math.max(4990, costoRegion - 1500);
+  const maxRefReg = costoRegion + 1500;
 
   return {
     modalidad: "Despacho a domicilio (Regiones Prepagado)",
     costoDespachoConIva: costoRegion,
+    rangoReferencialMin: minRefReg,
+    rangoReferencialMax: maxRefReg,
+    rangoReferencialTexto: `$${minRefReg.toLocaleString("es-CL")} a $${maxRefReg.toLocaleString("es-CL")} IVA inc.`,
+    resumenPreciosReferencialesNacional,
     esPrepagado: true,
     esRegionMetropolitana: false,
     macrozona: defMacrozona.codigo,

@@ -55,6 +55,7 @@ export function redactarCotizacionOrquestada({
   urlCarroUnificado = null,
   notaRespuestasPrevias = '',
   notaAprendida = '',
+  comunaCliente = null,
 }) {
   const clasificacion = clasificarCandidatosErpPorReglaOrigen(carritoConsolidado);
   const itemsMostrar = esPedidoAdicional ? clasificacion.candidatos : candidatosNuevos;
@@ -78,6 +79,28 @@ export function redactarCotizacionOrquestada({
       ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${urlCarroUnificado}`
       : '';
 
+  let bloqueEnvioReferencial = '';
+  if (comunaCliente && itemsMostrar.length > 0) {
+    const evalLog = evaluarLogisticaYDespachoAgente3({
+      items: itemsMostrar,
+      comunaCliente,
+    });
+    const cotEnv = evalLog?.cotizacionDespacho;
+    const costoEnv = Number(cotEnv?.costoDespachoConIva || 0);
+    if (costoEnv > 0) {
+      const totalRepIva = itemsMostrar.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0),
+        0
+      );
+      const rangoTxt = cotEnv?.rangoReferencialTexto
+        ? ` (rango referencial ${cotEnv.rangoReferencialTexto})`
+        : '';
+      bloqueEnvioReferencial =
+        `\n\n🚚 **Valor referencial de despacho a ${comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} · Entrega estimada: **${cotEnv?.tiempoEstimado || '24 a 48 hrs hábiles'}**\n` +
+        `• **Total estimado referencial con envío:** **~$${(totalRepIva + costoEnv).toLocaleString('es-CL')} IVA inc.**`;
+    }
+  }
+
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:`;
@@ -87,7 +110,7 @@ export function redactarCotizacionOrquestada({
 
   return (
     `${notaRespuestasPrevias}${encabezado}\n\n` +
-    `${lineasProductos.join('\n')}${bloqueCarroMultiple}${notaAprendida}\n\n` +
+    `${lineasProductos.join('\n')}${bloqueCarroMultiple}${bloqueEnvioReferencial}${notaAprendida}\n\n` +
     `${preguntaFinal}`
   );
 }

@@ -78,9 +78,14 @@ export function evaluarLogisticaYDespachoAgente3({
     alto: 18,
   };
 
+  const rangoTxt = cotizacionEnvio?.rangoReferencialTexto
+    ? ` (rango referencial ${cotizacionEnvio.rangoReferencialTexto})`
+    : '';
+  const refNac = cotizacionEnvio?.resumenPreciosReferencialesNacional;
+
   const textoTarifaDespacho = comunaCliente
-    ? `🚚 **Despacho a ${cotizacionEnvio.comunaDetectada || comunaCliente} (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** **$${costoDespachoIva.toLocaleString('es-CL')} IVA inc.** (${cotizacionEnvio.tiempoEstimado || '24 a 48 hrs'})`
-    : `🚚 **Despacho en Santiago y todo Chile (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** Dime de qué **comuna o ciudad** eres para darte la cotización exacta de envío (en Santiago desde $3.990 IVA inc.)`;
+    ? `🚚 **Valor referencial de despacho a ${cotizacionEnvio.comunaDetectada || comunaCliente} (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** **~$${costoDespachoIva.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotizacionEnvio.tiempoEstimado || '24 a 48 hrs'})`
+    : `🚚 **Precios referenciales de despacho (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** Santiago RM **${refNac?.santiagoRangoTexto || '$3.990 a $6.990 IVA inc.'}** · Zona Centro **${refNac?.zonaCentroTexto || '~$6.490 IVA inc.'}** · Zona Sur/Norte **${refNac?.zonaSurNorteTexto || '~$7.990 a $10.490 IVA inc.'}**. Dime tu **comuna o ciudad** para calcularte el valor referencial de tu zona`;
 
   if (todosSonPropioOlivares) {
     return {

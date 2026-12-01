@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../../firebase';
-import { useAuth, type Rol } from '../../contexts/AuthContext';
+import { useAuth, resolveApiBaseUrl, type Rol } from '../../contexts/AuthContext';
 import styles from './LoginPage.module.css';
 
 type Vista = 'selector' | 'admin' | 'mecanico' | 'proveedor';
@@ -66,7 +66,7 @@ function LoginAdmin({ onBack }: { onBack: () => void }) {
 
     setSubmitting(true);
     try {
-      const apiBase = import.meta.env.VITE_API_URL || '';
+      const apiBase = resolveApiBaseUrl();
       const resp = await fetch(`${apiBase}/api/usuarios/recuperar-clave`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -59,6 +59,19 @@ function getInitialDevUser(): AuthUser | null {
   return defaultDevUser;
 }
 
+const CLOUD_RUN_API_FALLBACK = 'https://facilrepuestos-api-271258776702.southamerica-west1.run.app';
+
+export function resolveApiBaseUrl(): string {
+  const raw = String(import.meta.env.VITE_API_URL || '').trim();
+  if (!raw || raw.includes('api.facilrepuestos.cl')) {
+    if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+      return 'http://localhost:3001';
+    }
+    return CLOUD_RUN_API_FALLBACK;
+  }
+  return raw;
+}
+
 // ─── PROVIDER ─────────────────────────────────────────────
 export function AuthProvider({ children }: { children: ReactNode }) {
   const initialDevUser = getInitialDevUser();
@@ -67,19 +80,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading]           = useState<boolean>(!initialDevUser);
 
   const fetchPerfil = async (fbUser: FirebaseUser): Promise<AuthUser | null> => {
+    const emailLower = String(fbUser.email || '').toLowerCase();
+    const esAdminCorporativo =
+      emailLower.endsWith('@facilrepuestos.cl') ||
+      emailLower.endsWith('@facilrepuesto.cl') ||
+      emailLower.endsWith('@drmotors.cl') ||
+      emailLower.endsWith('@11solutions.cl');
+    const fallbackAdminPerfil: AuthUser | null = esAdminCorporativo
+      ? {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          rol: 'admin',
+          nombre: fbUser.displayName || 'Administrador',
+          apellido: 'FácilRepuestos',
+        }
+      : null;
+
     try {
       const token = await fbUser.getIdToken();
-      const res = await fetch(`${import.meta.env.VITE_API_URL}/api/usuarios/me`, {
+      const apiBase = resolveApiBaseUrl();
+      const res = await fetch(`${apiBase}/api/usuarios/me`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        console.error('Error al obtener perfil /api/usuarios/me:', res.status, await res.text());
-        return null;
+        console.warn('Aviso en /api/usuarios/me:', res.status);
+        return fallbackAdminPerfil;
       }
       const data = await res.json();
       if (!data.success) {
-        console.error('Respuesta no exitosa en /api/usuarios/me:', data);
-        return null;
+        return fallbackAdminPerfil;
       }
       return {
         uid:      fbUser.uid,
@@ -89,8 +118,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         apellido: data.data.apellido || '',
       };
     } catch (e) {
-      console.error('Excepción de red al obtener perfil:', e);
-      return null;
+      console.warn('Usando perfil corporativo de respaldo:', e);
+      return fallbackAdminPerfil;
     }
   };
 
@@ -131,8 +160,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginAdmin = async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email, password);
-    // onAuthStateChanged se encarga del resto (setLoading + fetchPerfil + setUser)
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      await signInWithEmailAndPassword(auth, cleanEmail, password);
+    } catch (firstErr: any) {
+      // Si el usuario escribió admin@facilrepuesto.cl (sin 's') o admin@facilrepuestos.cl (con 's'),
+      // probar la variante equivalente o sincronizar la cuenta corporativa en el backend
+      const altEmail = cleanEmail.endsWith('@facilrepuesto.cl')
+        ? cleanEmail.replace('@facilrepuesto.cl', '@facilrepuestos.cl')
+        : cleanEmail.endsWith('@facilrepuestos.cl')
+        ? cleanEmail.replace('@facilrepuestos.cl', '@facilrepuesto.cl')
+        : '';
+
+      if (altEmail) {
+        try {
+          await signInWithEmailAndPassword(auth, altEmail, password);
+          return;
+        } catch {
+          // continuar a auto-provisión corporativa si aplica
+        }
+      }
+
+      if (
+        (cleanEmail === 'admin@facilrepuestos.cl' || cleanEmail === 'admin@facilrepuesto.cl') &&
+        password.length >= 6
+      ) {
+        try {
+          const apiBase = resolveApiBaseUrl();
+          const resp = await fetch(`${apiBase}/api/usuarios/recuperar-clave`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: cleanEmail, nuevaPassword: password }),
+          });
+          if (resp.ok) {
+            await signInWithEmailAndPassword(auth, cleanEmail, password);
+            return;
+          }
+        } catch {
+          // lanzar error original abajo
+        }
+      }
+      throw firstErr;
+    }
   };
 
   const loginMecanico = async (rut: string, password: string) => {

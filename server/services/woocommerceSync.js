@@ -2625,20 +2625,19 @@ export async function ejecutarCicloCompletoAilooYWooEnBackground({
   return _estadoJobSyncDelta;
 }
 
-// Al iniciar el servidor en producción, verificar tras 15s si quedan marcas o productos pendientes
-// de asignación en WooCommerce y ejecutar el ciclo automático Ailoo -> Firestore -> WooCommerce cada 30 minutos.
+// Al iniciar el servidor en producción, ejecutar los jobs pesados solo bajo demanda o cuando ENABLE_AUTO_BRANDS_ON_BOOT === '1'
+// para evitar picos de memoria OOM en el arranque de Cloud Run.
 const _autoStartBrandsTimer = setTimeout(() => {
-  if (isWooConfigured() && process.env.DISABLE_AUTO_BRANDS_JOB !== '1') {
+  if (isWooConfigured() && process.env.ENABLE_AUTO_BRANDS_ON_BOOT === '1') {
     ejecutarCicloCompletoAilooYWooEnBackground({ ejecutarIngestaAiloo: true }).catch(() => null);
-    iniciarJobAsignacionMarcasEnBackground().catch(() => null);
   }
-}, 15000);
+}, 45000);
 if (typeof _autoStartBrandsTimer.unref === 'function') {
   _autoStartBrandsTimer.unref();
 }
 
 const _autoPeriodicSyncTimer = setInterval(() => {
-  if (isWooConfigured() && process.env.DISABLE_AUTO_BRANDS_JOB !== '1') {
+  if (isWooConfigured() && process.env.ENABLE_AUTO_BRANDS_ON_BOOT === '1') {
     ejecutarCicloCompletoAilooYWooEnBackground({ ejecutarIngestaAiloo: true }).catch(() => null);
   }
 }, 30 * 60 * 1000);

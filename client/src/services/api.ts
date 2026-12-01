@@ -1,6 +1,7 @@
 import { getAuth } from 'firebase/auth';
+import { resolveApiBaseUrl } from '../contexts/AuthContext';
 
-const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_ORIGIN = resolveApiBaseUrl().replace(/\/+$/, '');
 const BASE_URL = `${API_ORIGIN}/api`;
 
 // Obtiene el token del usuario autenticado (prioriza sesión real de Firebase; usa dev-token solo si no hay sesión Firebase en DEV)

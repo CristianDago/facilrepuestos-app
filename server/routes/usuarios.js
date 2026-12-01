@@ -42,6 +42,7 @@ router.post('/recuperar-clave', async (req, res, next) => {
 
     const esDominioAutorizado =
       emailRaw.endsWith('@facilrepuestos.cl') ||
+      emailRaw.endsWith('@facilrepuesto.cl') ||
       emailRaw.endsWith('@drmotors.cl') ||
       emailRaw.endsWith('@11solutions.cl') ||
       !snapEmail.empty ||

@@ -48,9 +48,7 @@ export default function App() {
   const esDominioAgenteCloudRun =
     import.meta.env.VITE_PUBLIC_AGENT_ONLY === 'true' ||
     (typeof window !== 'undefined' &&
-      (window.location.hostname.endsWith('.run.app') ||
-        window.location.hostname.endsWith('.trycloudflare.com') ||
-        window.location.hostname.endsWith('.lhr.life') ||
+      (window.location.hostname.includes('agente-web') ||
         window.location.hostname.startsWith('asistente.') ||
         window.location.hostname.startsWith('agente.')));
 

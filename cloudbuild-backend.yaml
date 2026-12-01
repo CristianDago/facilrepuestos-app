@@ -1,4 +1,11 @@
 steps:
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: bash
+    args:
+      - '-c'
+      - |
+        gcloud sql instances patch facilrepuestos-db-prod --activation-policy=ALWAYS --project=facilrepuestos-prod --quiet || true
+        gcloud compute instances start facilrepuestos-web-prod-vm --zone=southamerica-west1-a --project=facilrepuestos-prod --quiet || true
   - name: 'gcr.io/cloud-builders/docker'
     args: ['build', '-t', 'gcr.io/$PROJECT_ID/facilrepuestos-api', '.']
   - name: 'gcr.io/cloud-builders/docker'

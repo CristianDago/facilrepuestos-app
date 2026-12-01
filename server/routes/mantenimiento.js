@@ -1,9 +1,108 @@
 import { Router } from 'express';
+import { google } from 'googleapis';
 import { db } from '../config/firebase.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { limpiarProductosHuerfanos } from '../services/woocommerceSync.js';
 
 const router = Router();
+
+async function obtenerTokenCloudPlatform() {
+  try {
+    if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+      const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+      const auth = new google.auth.GoogleAuth({
+        credentials,
+        scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+      });
+      const client = await auth.getClient();
+      const tok = await client.getAccessToken();
+      if (tok?.token) return tok.token;
+    }
+  } catch {
+    // fallback a metadata server / ADC
+  }
+  const auth = new google.auth.GoogleAuth({
+    scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+  });
+  const client = await auth.getClient();
+  const tok = await client.getAccessToken();
+  return tok?.token || null;
+}
+
+export async function asegurarWordPressVmYCloudSqlActivos() {
+  const token = await obtenerTokenCloudPlatform();
+  if (!token) return { ok: false, error: 'Sin token GCP' };
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const vmUrl =
+    'https://compute.googleapis.com/compute/v1/projects/facilrepuestos-prod/zones/southamerica-west1-a/instances/facilrepuestos-web-prod-vm';
+  const sqlUrl =
+    'https://sqladmin.googleapis.com/v1/projects/facilrepuestos-prod/instances/facilrepuestos-db-prod';
+
+  const [vmBefore, sqlBefore] = await Promise.all([
+    fetch(vmUrl, { headers }).then((r) => r.json()).catch(() => null),
+    fetch(sqlUrl, { headers }).then((r) => r.json()).catch(() => null),
+  ]);
+
+  let sqlStartOp = null;
+  if (
+    sqlBefore &&
+    (sqlBefore.state !== 'RUNNABLE' || sqlBefore.settings?.activationPolicy !== 'ALWAYS')
+  ) {
+    sqlStartOp = await fetch(sqlUrl, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ settings: { activationPolicy: 'ALWAYS' } }),
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+  }
+
+  let vmStartOp = null;
+  if (vmBefore && vmBefore.status !== 'RUNNING') {
+    vmStartOp = await fetch(`${vmUrl}/start`, {
+      method: 'POST',
+      headers,
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+  }
+
+  return {
+    ok: true,
+    vm: {
+      name: vmBefore?.name || 'facilrepuestos-web-prod-vm',
+      status: vmBefore?.status || 'UNKNOWN',
+      ip: vmBefore?.networkInterfaces?.[0]?.accessConfigs?.[0]?.natIP || null,
+      startOperation: vmStartOp?.status || null,
+    },
+    sql: {
+      name: sqlBefore?.name || 'facilrepuestos-db-prod',
+      state: sqlBefore?.state || 'UNKNOWN',
+      activationPolicy: sqlBefore?.settings?.activationPolicy || null,
+      patchOperation: sqlStartOp?.status || null,
+    },
+  };
+}
+
+// GET / POST /api/mantenimiento/levantar-wordpress
+router.all('/levantar-wordpress', async (_req, res, next) => {
+  try {
+    const resultado = await asegurarWordPressVmYCloudSqlActivos();
+    res.json({ success: true, data: resultado });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Al iniciar el contenedor en producción, verificar tras 5s que la VM de WordPress y Cloud SQL estén encendidos
+const _timerAutoStartWp = setTimeout(() => {
+  asegurarWordPressVmYCloudSqlActivos().catch(() => null);
+}, 5000);
+if (typeof _timerAutoStartWp.unref === 'function') _timerAutoStartWp.unref();
 
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 

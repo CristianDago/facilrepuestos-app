@@ -240,6 +240,17 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
+  // 4.B ¿El cliente responde "No ninguna", "Ninguna duda", "Todo claro" a nuestra pregunta "¿Tienes alguna duda sobre el repuesto?"?
+  if (
+    /^(?:no\s*,?\s*ninguna(?:\s+duda|\s+consulta)?|ninguna(?:\s+duda|\s+consulta)?|todo\s+claro|esta\s+claro|no\s*,?\s*todo\s+bien|no\s*,?\s*gracias|nada\s+mas)\b[!.?]*$/i.test(
+      limpio.trim()
+    )
+  ) {
+    return (
+      `¡Excelente! 👍 Puedes finalizar tu compra directo en el link de la tienda (**${item.urlProductoWoo}**) o indicarme a qué **comuna o ciudad** necesitas el despacho para calcularte el valor del envío ahora mismo.`
+    );
+  }
+
   // 5. Si el cliente escribió otra frase o consulta general mientras tenía este ítem en pantalla,
   //    NO repetir como robot "¡Sí, confirmado! ✅ El ... es compatible": mostrar todos los ítems activos del carrito y preguntarle en qué ayudarle.
   const resumenItemsCarrito =

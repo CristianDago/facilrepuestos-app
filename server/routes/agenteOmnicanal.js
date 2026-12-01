@@ -1319,8 +1319,19 @@ function detectarComunaOModalidadEntrega(texto = '') {
 
   let comunaDetectada = null;
   for (const c of COMUNAS_Y_CIUDADES_CHILE) {
-    if (c.patron.test(limpio)) {
-      comunaDetectada = c;
+    const m = limpio.match(c.patron);
+    if (m) {
+      const ciudadMatch = String(m[1] || m[0] || '').trim();
+      const ciudadCapitalizada = ciudadMatch
+        .toLowerCase()
+        .replace(/\b\w/g, (l) => l.toUpperCase());
+      const nombreVisible = c.nombre.toUpperCase().includes(ciudadMatch.toUpperCase())
+        ? c.nombre
+        : `${ciudadCapitalizada} (${c.nombre})`;
+      comunaDetectada = {
+        ...c,
+        nombre: nombreVisible,
+      };
       break;
     }
   }
@@ -2006,49 +2017,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
   // ─── PASO 0.D: SELECCIÓN DE COMUNA / RETIRO EN BODEGA VS DESPACHO ──────────
   const infoEntrega = detectarComunaOModalidadEntrega(textoBruto);
-  const tokensTecnicosEnMensaje = extraerRepuestoYCategoria(textoBruto, sesion.vehiculoContexto).tokensRepuesto.filter(
-    (t) =>
-      ![
-        'SAN',
-        'BERNARDO',
-        'CISTERNA',
-        'GRAN',
-        'AVENIDA',
-        'PUENTE',
-        'ALTO',
-        'MAIPU',
-        'RENCA',
-        'LAMPA',
-        'RANCAGUA',
-        'SERENA',
-        'COQUIMBO',
-        'OVALLE',
-        'ANTOFAGASTA',
-        'CONCEPCION',
-        'CORONEL',
-        'PUERTO',
-        'MONTT',
-        'TEMUCO',
-        'CURICO',
-        'TALCA',
-        'RETIRO',
-        'RETIRAR',
-        'BODEGA',
-        'MOSTRADOR',
-        'DESPACHO',
-        'ENVIO',
-        'DOMICILIO',
-        'STARKEN',
-        'CHILEXPRESS',
-        'SOY',
-        'DESDE',
-        'COMUNA',
-      ].includes(t)
+  const infoRepuestoParaEntrega = extraerRepuestoYCategoria(textoBruto, sesion.vehiculoContexto);
+  const mencionaPiezaNuevaEnEntrega = contieneRepuestoRealOCodigo(
+    textoBruto,
+    infoRepuestoParaEntrega.tokensRepuesto
   );
 
   if (
     infoEntrega.esMensajeEntrega &&
-    tokensTecnicosEnMensaje.length === 0 &&
+    !mencionaPiezaNuevaEnEntrega &&
     carritoActual.length > 0 &&
     modoForzado === 'auto'
   ) {
@@ -2282,18 +2259,67 @@ export async function ejecutarCascadaAgenteOmnicanal({
       const prom = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
       });
+      const preguntaSiIncluyeEnvio =
+        /\b(INCLUIDO|INCLUYE|CON\s+ENV[IÍ]O|ENV[IÍ]O\s+APARTE|ENV[IÍ]O\s+GRATIS)\b/i.test(
+          textoBruto
+        ) && /\b(ENV[IÍ]O|DESPACHO)\b/i.test(textoBruto);
       const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
         textoBruto
       );
-      if (preguntaPorEnvio) {
-        hechoBase =
-          `🚚 **Tiempos de envío y despacho:**\n` +
-          `• **Santiago (RM):** Despacho rápido en **24 a 48 hrs hábiles** (${prom.textoDespachoSantiago}).\n` +
-          `• **Regiones:** Despachamos en **24 hrs hábiles** desde bodega y el transporte (Starken / Chilexpress / Blue Express) demora **1 a 3 días hábiles** según tu ciudad.\n` +
-          (carritoActual.length > 0
-            ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
-            : '\n') +
-          `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor exacto ahora mismo?`;
+      if (preguntaSiIncluyeEnvio) {
+        const ultItemEnv = carritoActual[carritoActual.length - 1];
+        const totalRepuestosIva = carritoActual.reduce(
+          (acc, it) => acc + Number(it.precioVentaConIva || 0),
+          0
+        );
+        if (sesion.comunaCliente && carritoActual.length > 0) {
+          const cotRef = cotizarDespachoAnticipado({
+            direccionOComuna: sesion.comunaCliente,
+            itemsCarrito: carritoActual,
+            nodosActivos: nodosDespachoActivos,
+            modalidad: 'Despacho a domicilio',
+          });
+          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+          hechoBase =
+            `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
+            `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
+            `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.\n` +
+            (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
+        } else {
+          hechoBase =
+            `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**).\n` +
+            `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor exacto del envío ahora mismo?`;
+        }
+      } else if (preguntaPorEnvio) {
+        if (sesion.comunaCliente && carritoActual.length > 0) {
+          const cotRef = cotizarDespachoAnticipado({
+            direccionOComuna: sesion.comunaCliente,
+            itemsCarrito: carritoActual,
+            nodosActivos: nodosDespachoActivos,
+            modalidad: 'Despacho a domicilio',
+          });
+          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+          const totalRepuestosIva = carritoActual.reduce(
+            (acc, it) => acc + Number(it.precioVentaConIva || 0),
+            0
+          );
+          const ultItemEnv = carritoActual[carritoActual.length - 1];
+          hechoBase =
+            `🚚 **Valor de envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
+            `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
+            (ultItemEnv?.urlProductoWoo
+              ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
+              : '');
+        } else {
+          hechoBase =
+            `🚚 **Tiempos y valores de envío / despacho:**\n` +
+            `• **Santiago (RM):** Despacho rápido en **24 a 48 hrs hábiles** (${prom.textoDespachoSantiago}).\n` +
+            `• **Regiones:** Despachamos en **24 hrs hábiles** desde bodega y el transporte (Starken / Chilexpress / Blue Express) demora **1 a 3 días hábiles** según tu ciudad.\n` +
+            (carritoActual.length > 0
+              ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
+              : '\n') +
+            `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor exacto ahora mismo?`;
+        }
       } else {
         hechoBase =
           carritoActual.length > 0

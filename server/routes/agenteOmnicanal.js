@@ -1260,7 +1260,7 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null) {
 
   // Separar por saltos de línea, viñetas, comas o conjunción " y " / " + " cuando separan piezas distintas (sin partir guiones internos de SKUs como FRP-SOL-PIO-REV-001)
   const fragmentosBrutos = textoNorm
-    .split(/(?:\r?\n|(?:[,;•*]+|(?:^|\s+)-\s+)|\s+\+\s+|\s+y\s+(?=(?:\d+\s+|par\s+de\s+)?(?:juego|kit|filtro|pastilla|disco|bujia|bobina|amortiguador|bandeja|correa|bomba|termostato|empaquetadura|homocinetica|cinta|optico|parachoque|espejo|radiador|sensor|soporte|maza|rodamiento|bieleta|terminal|axial|cremallera|piola|embrague|foco|neblinero|cazoleta|reten|mensula|capot|tapabarro|mascara|manilla|portalon|condensador|electroventilador|culata|valvula|piston|anillo|alternador|tambor|caliper|balata)\b))/i)
+    .split(/(?:\r?\n|(?:[,;•*]+|(?:^|\s+)-\s+)|\s+\+\s+|\s+y\s+(?=(?:\d+\s+|par\s+de\s+)?(?:juegos?|kits?|filtros?|pastillas?|discos?|bujias?|bobinas?|amortiguador(?:es)?|bandejas?|correas?|bombas?|termostatos?|empaquetaduras?|homocineticas?|cintas?|opticos?|parachoques?|espejos?|radiador(?:es)?|sensor(?:es)?|soportes?|mazas?|rodamientos?|bieletas?|terminal(?:es)?|axial(?:es)?|cremalleras?|piolas?|embragues?|focos?|neblineros?|cazoletas?|reten(?:es)?|mensulas?|capots?|tapabarros?|mascaras?|manillas?|portalon(?:es)?|condensador(?:es)?|electroventilador(?:es)?|culatas?|valvulas?|piston(?:es)?|anillos?|alternador(?:es)?|tambor(?:es)?|calipers?|balatas?|multiples?)\b))/i)
     .map((s) => s.trim())
     .filter((s) => s.length >= 3);
 
@@ -1341,13 +1341,25 @@ function detectarComunaOModalidadEntrega(texto = '') {
 
   let comunaDetectada = null;
   for (const c of COMUNAS_Y_CIUDADES_CHILE) {
-    const m = limpio.match(c.patron);
-    if (m) {
-      const ciudadMatch = String(m[1] || m[0] || '').trim();
-      const ciudadCapitalizada = ciudadMatch
+    // Evaluar contra `upper` (sin tildes) para que `\b` funcione siempre en comunas terminadas en vocal con tilde (Maipú, Copiapó, Quilpué, Curicó)
+    const rxGlobal = new RegExp(c.patron.source, 'gi');
+    const matches = Array.from(upper.matchAll(rxGlobal));
+    if (matches.length > 0) {
+      // Si la frase menciona región y luego comuna (ej. "region de antofagasta comuna tocopilla"), tomar la última coincidencia específica ("tocopilla")
+      const ultimoMatch = matches[matches.length - 1];
+      const ciudadSinTilde = String(ultimoMatch[1] || ultimoMatch[0] || '').trim();
+      const ciudadOriginal =
+        typeof ultimoMatch.index === 'number'
+          ? limpio.slice(ultimoMatch.index, ultimoMatch.index + ultimoMatch[0].length).trim()
+          : ciudadSinTilde;
+      const ciudadCapitalizada = ciudadOriginal
         .toLowerCase()
-        .replace(/\b\w/g, (l) => l.toUpperCase());
-      const nombreVisible = c.nombre.toUpperCase().includes(ciudadMatch.toUpperCase())
+        .replace(/(?:^|\s)\S/g, (l) => l.toUpperCase());
+      const nombreNorm = c.nombre
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const nombreVisible = nombreNorm.includes(ciudadSinTilde.toUpperCase())
         ? c.nombre
         : `${ciudadCapitalizada} (${c.nombre})`;
       comunaDetectada = {
@@ -5703,9 +5715,19 @@ router.post('/meta-perfil/actualizar', async (_req, res, next) => {
 });
 
 // Sincronizar automáticamente la foto de perfil de Repuestín y descripción en Meta al iniciar el servidor
-setTimeout(() => {
+const _timerMetaPerfil = setTimeout(() => {
   sincronizarPerfilYFotoMetaWhatsapp().catch(() => null);
 }, 6000);
+if (typeof _timerMetaPerfil.unref === 'function') _timerMetaPerfil.unref();
+
+export {
+  resolverVehiculoOmnicanal,
+  extraerRepuestoYCategoria,
+  extraerMultiplesRepuestos,
+  detectarComunaOModalidadEntrega,
+  esIntencionComprar,
+  normalizarTextoAutomotriz,
+};
 
 export default router;
 

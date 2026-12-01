@@ -71,30 +71,34 @@ export function esItemSoluparts(item = {}) {
  */
 export function resolverRutaEscalamientoAgente2({
   mejorCandidato = null,
+  candidatosInventario = [],
   solicitudesWspAbiertas = [],
 } = {}) {
-  const sku = String(mejorCandidato?.skuPublicoFrp || mejorCandidato?.codigo || '').toUpperCase();
-  const origen = String(mejorCandidato?.origen || mejorCandidato?.origenDatos || '').toLowerCase();
+  const cand = mejorCandidato || (Array.isArray(candidatosInventario) ? candidatosInventario[0] : null) || null;
+  const sku = String(cand?.skuPublicoFrp || cand?.codigo || '').toUpperCase();
+  const origen = String(cand?.origen || cand?.origenDatos || '').toLowerCase();
 
   // Caso 3: Es una cotización de un tercero por WSP de la Mesa de Abastecimiento (o hay solicitud WSP activa sin candidato ERP)
   if (
-    mejorCandidato?.esProductoTemporalWsp === true ||
+    cand?.esProductoTemporalWsp === true ||
     origen.includes('mesa_whatsapp') ||
     sku.startsWith('FRP-WSP-') ||
-    (!mejorCandidato && Array.isArray(solicitudesWspAbiertas) && solicitudesWspAbiertas.length > 0)
+    (!cand && Array.isArray(solicitudesWspAbiertas) && solicitudesWspAbiertas.length > 0)
   ) {
     return {
+      destino: 'traspaso_wsp_mesa',
       canalEscalamiento: 'traspaso_wsp_mesa',
       tipoDestino: 'mesa_wsp_tercero',
       nodoAilooId: null,
-      proveedorId: mejorCandidato?.proveedorId || null,
-      proveedorNombre: mejorCandidato?.proveedorNombre || 'Proveedor Mesa Abastecimiento WSP',
+      proveedorId: cand?.proveedorId || null,
+      proveedorNombre: cand?.proveedorNombre || 'Proveedor Mesa Abastecimiento WSP',
     };
   }
 
   // Caso 1: Producto de Soluparts -> Cargar en Soluparts (`soluparts-mostrador-prod.soluparts.escalamientos`)
-  if (!mejorCandidato || esItemSoluparts(mejorCandidato)) {
+  if (!cand || esItemSoluparts(cand)) {
     return {
+      destino: 'nodo_soluparts',
       canalEscalamiento: 'nodo_soluparts',
       tipoDestino: 'nodo_ailoo',
       nodoAilooId: 'soluparts',
@@ -106,12 +110,13 @@ export function resolverRutaEscalamientoAgente2({
 
   // Caso 2: Producto de otro proveedor ERP -> Escalar en su propio Portal Proveedor ERP
   return {
+    destino: 'portal_proveedor_erp',
     canalEscalamiento: 'portal_proveedor_erp',
     tipoDestino: 'proveedor_local',
     nodoAilooId: null,
     datasetDestino: null,
-    proveedorId: mejorCandidato.proveedorId || 'prov-demo-001',
-    proveedorNombre: mejorCandidato.proveedorNombre || mejorCandidato.proveedor || 'Portal Proveedor ERP',
+    proveedorId: cand.proveedorId || 'prov-demo-001',
+    proveedorNombre: cand.proveedorNombre || cand.proveedor || 'Portal Proveedor ERP',
   };
 }
 

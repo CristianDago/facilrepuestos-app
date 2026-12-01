@@ -224,11 +224,12 @@ export async function iniciarCierreCompraConProveedorMesaWsp({
 export async function procesarMensajePostventaProveedorMesaWsp({
   solicitud = null,
   textoEntrante = '',
+  textoProveedor = '',
   remitenteTel = '',
   enviarMensajeMesaFn = null,
   esSinStock = false,
 }) {
-  const texto = String(textoEntrante || '').trim();
+  const texto = String(textoEntrante || textoProveedor || '').trim();
   if (!texto) return { procesado: false };
 
   const pideDatosFactura = esPreguntaDatosFacturacionProveedor(texto);

@@ -1,6 +1,5 @@
 {
   "hosting": {
-    "site": "facilrepuestos-prod",
     "public": "client/dist",
     "ignore": [
       "firebase.json",

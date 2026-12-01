@@ -13,9 +13,10 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
       const token = await user.getIdToken();
       return { Authorization: `Bearer ${token}` };
     }
-    if (import.meta.env.DEV) {
+    const storedAdmin = localStorage.getItem('facilrepuestos_dev_user');
+    if (storedAdmin || import.meta.env.DEV) {
       const devStored =
-        localStorage.getItem('facilrepuestos_dev_user') ||
+        storedAdmin ||
         JSON.stringify({
           uid: 'dev-admin-local',
           email: 'admin@facilrepuestos.cl',

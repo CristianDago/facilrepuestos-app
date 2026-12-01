@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { sendPasswordResetEmail } from 'firebase/auth';
+import { auth } from '../../firebase';
 import { useAuth, type Rol } from '../../contexts/AuthContext';
 import styles from './LoginPage.module.css';
 
@@ -17,17 +19,22 @@ const formatRut = (value: string): string => {
 // ─── LOGIN ADMIN ──────────────────────────────────────────
 function LoginAdmin({ onBack }: { onBack: () => void }) {
   const { loginAdmin } = useAuth();
-  const [email, setEmail]         = useState('');
-  const [password, setPassword]   = useState('');
-  const [error, setError]         = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [email, setEmail]               = useState('');
+  const [password, setPassword]         = useState('');
+  const [modoOlvido, setModoOlvido]     = useState(false);
+  const [nuevaClave, setNuevaClave]     = useState('');
+  const [confirmarClave, setConfirmarClave] = useState('');
+  const [error, setError]               = useState('');
+  const [mensajeExito, setMensajeExito] = useState('');
+  const [submitting, setSubmitting]     = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setMensajeExito('');
     setSubmitting(true);
     try {
-      await loginAdmin(email, password);
+      await loginAdmin(email.trim(), password);
       // No llamar navigate aquí — LoginPage lo hace cuando user queda seteado
     } catch (err: any) {
       console.error('Error al iniciar sesión admin:', err);
@@ -38,11 +45,181 @@ function LoginAdmin({ onBack }: { onBack: () => void }) {
     }
   };
 
+  const handleRecuperarClaveDirecta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setMensajeExito('');
+
+    const correoLimpio = email.trim().toLowerCase();
+    if (!correoLimpio || !correoLimpio.includes('@')) {
+      setError('Ingresa tu correo electrónico.');
+      return;
+    }
+    if (!nuevaClave || nuevaClave.length < 6) {
+      setError('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (nuevaClave !== confirmarClave) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || '';
+      const resp = await fetch(`${apiBase}/api/usuarios/recuperar-clave`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: correoLimpio,
+          nuevaPassword: nuevaClave,
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.success) {
+        throw new Error(json.error || 'No se pudo actualizar la contraseña.');
+      }
+      setMensajeExito('✅ Contraseña actualizada. Iniciando sesión automáticamente...');
+      setPassword(nuevaClave);
+      setModoOlvido(false);
+      await loginAdmin(correoLimpio, nuevaClave);
+    } catch (err: any) {
+      setError(err?.message || 'Error al restablecer la contraseña.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleEnviarLinkCorreo = async () => {
+    setError('');
+    setMensajeExito('');
+    const correoLimpio = email.trim().toLowerCase();
+    if (!correoLimpio || !correoLimpio.includes('@')) {
+      setError('Ingresa tu correo electrónico arriba primero.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await sendPasswordResetEmail(auth, correoLimpio);
+      setMensajeExito(`📧 Se envió un enlace de restablecimiento a ${correoLimpio}.`);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo enviar el correo. Usa el cambio directo de clave abajo.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (modoOlvido) {
+    return (
+      <form onSubmit={handleRecuperarClaveDirecta} className={styles.form}>
+        <button
+          type="button"
+          className={styles.backBtn}
+          onClick={() => {
+            setModoOlvido(false);
+            setError('');
+            setMensajeExito('');
+          }}
+        >
+          ← Volver al inicio de sesión
+        </button>
+        <div className={styles.formTitle}>Recuperar Contraseña</div>
+        <div style={{ fontSize: '0.78rem', color: '#93B4DB', marginBottom: '0.25rem' }}>
+          Ingresa tu correo y define tu nueva contraseña directamente (sin esperar validación por correo):
+        </div>
+        {error && <div className={styles.error}>{error}</div>}
+        {mensajeExito && (
+          <div
+            style={{
+              background: 'rgba(34, 197, 94, 0.16)',
+              border: '1px solid rgba(34, 197, 94, 0.45)',
+              borderRadius: '8px',
+              padding: '0.75rem 1rem',
+              color: '#86EFAC',
+              fontSize: '0.82rem',
+            }}
+          >
+            {mensajeExito}
+          </div>
+        )}
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Correo Electrónico</label>
+          <input
+            className={styles.formInput}
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="admin@facilrepuestos.cl"
+            required
+            autoFocus
+          />
+        </div>
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Nueva Contraseña (mín. 6 caracteres)</label>
+          <input
+            className={styles.formInput}
+            type="password"
+            value={nuevaClave}
+            onChange={(e) => setNuevaClave(e.target.value)}
+            placeholder="••••••••"
+            required
+            minLength={6}
+          />
+        </div>
+        <div className={styles.group}>
+          <label className={styles.formLabel}>Confirmar Nueva Contraseña</label>
+          <input
+            className={styles.formInput}
+            type="password"
+            value={confirmarClave}
+            onChange={(e) => setConfirmarClave(e.target.value)}
+            placeholder="••••••••"
+            required
+            minLength={6}
+          />
+        </div>
+        <button className={`btn btn-primary ${styles.submitBtn}`} type="submit" disabled={submitting}>
+          {submitting ? 'Actualizando...' : 'Guardar Nueva Clave e Ingresar'}
+        </button>
+        <button
+          type="button"
+          onClick={handleEnviarLinkCorreo}
+          disabled={submitting}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#93B4DB',
+            fontSize: '0.76rem',
+            cursor: 'pointer',
+            textDecoration: 'underline',
+            marginTop: '0.25rem',
+          }}
+        >
+          O enviar enlace de recuperación a mi correo
+        </button>
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className={styles.form}>
       <button type="button" className={styles.backBtn} onClick={onBack}>← Volver</button>
       <div className={styles.formTitle}>Acceso Administración</div>
       {error && <div className={styles.error}>{error}</div>}
+      {mensajeExito && (
+        <div
+          style={{
+            background: 'rgba(34, 197, 94, 0.16)',
+            border: '1px solid rgba(34, 197, 94, 0.45)',
+            borderRadius: '8px',
+            padding: '0.75rem 1rem',
+            color: '#86EFAC',
+            fontSize: '0.82rem',
+          }}
+        >
+          {mensajeExito}
+        </div>
+      )}
       <div className={styles.group}>
         <label className={styles.formLabel}>Email</label>
         <input
@@ -68,6 +245,26 @@ function LoginAdmin({ onBack }: { onBack: () => void }) {
       </div>
       <button className={`btn btn-primary ${styles.submitBtn}`} type="submit" disabled={submitting}>
         {submitting ? 'Ingresando...' : 'Ingresar'}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setModoOlvido(true);
+          setError('');
+          setMensajeExito('');
+        }}
+        style={{
+          background: 'none',
+          border: 'none',
+          color: '#93B4DB',
+          fontSize: '0.8rem',
+          cursor: 'pointer',
+          textDecoration: 'underline',
+          marginTop: '0.25rem',
+          textAlign: 'center',
+        }}
+      >
+        ¿Olvidaste tu clave? Restablecer con mi correo
       </button>
     </form>
   );

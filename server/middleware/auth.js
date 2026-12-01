@@ -118,7 +118,7 @@ export async function requireAuth(req, res, next) {
 
     const { db } = await import('../config/firebase.js');
 
-    // 1) Trabajadores (admin / mecánico / administrativo)
+    // 1) Trabajadores (admin / mecánico / administrativo) por UID
     const snap = await db.collection('usuarios').where('uid', '==', decoded.uid).limit(1).get();
     if (!snap.empty) {
       const perfil = snap.docs[0].data();
@@ -128,6 +128,26 @@ export async function requireAuth(req, res, next) {
       }
       req.user = { uid: decoded.uid, ...perfil, docId: snap.docs[0].id };
       return next();
+    }
+
+    // 1.B) Si inició sesión con email y el documento en `usuarios` tenía otro uid o aún no estaba vinculado, vincular por email
+    if (decoded.email) {
+      const emailLower = String(decoded.email).toLowerCase();
+      const snapByEmail = await db
+        .collection('usuarios')
+        .where('email', '==', emailLower)
+        .limit(1)
+        .get();
+      if (!snapByEmail.empty) {
+        const docSnap = snapByEmail.docs[0];
+        const perfil = docSnap.data();
+        if (perfil.activo === false) {
+          return res.status(403).json({ success: false, error: 'Cuenta desactivada' });
+        }
+        await docSnap.ref.update({ uid: decoded.uid, updatedAt: new Date().toISOString() }).catch(() => null);
+        req.user = { uid: decoded.uid, ...perfil, docId: docSnap.id };
+        return next();
+      }
     }
 
     // 2) Proveedores (acceso limitado: subir/ver solo sus propios repuestos)

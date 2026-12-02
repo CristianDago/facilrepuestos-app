@@ -302,7 +302,7 @@ add_filter('woocommerce_package_rates', function ($rates, $package) {
             }
         } elseif ($rate->method_id === 'local_pickup') {
             $rates[$rate_id]->cost  = 0;
-            $rates[$rate_id]->label = 'Retiro Gratis en Sucursal (Enrique Olivares 224, La Florida, Santiago — Previa Coordinación)';
+            $rates[$rate_id]->label = 'Retiro Gratis en Sucursal (Enrique Olivares 224, La Florida — SOLO PREVIA COORDINACIÓN: no se entregan productos sin coordinar antes)';
         }
     }
 
@@ -343,3 +343,280 @@ add_action('wp_footer', function () {
     </script>
     <?php
 }, 99);
+
+/**
+ * ============================================================================
+ * 7. BANNER GLOBAL EN TODAS LAS SECCIONES + AVISOS ANTES DE COMPRAR
+ *    (Coordinación previa obligatoria en Enrique Olivares 224 por variedad de bodegas)
+ * ============================================================================
+ */
+function frp_html_banner_global_coordinacion() {
+    ob_start();
+    ?>
+    <div id="frp-global-coordinacion-banner" class="frp-coord-top-banner" role="region" aria-label="Aviso importante sobre retiros y compras">
+        <div class="frp-coord-top-inner">
+            <span class="frp-coord-badge">⚠️ IMPORTANTE</span>
+            <p class="frp-coord-top-text">
+                <strong>Todos los retiros y compras son posteriores a la coordinación:</strong>
+                En <strong>Enrique Olivares 224 (La Florida)</strong> <u>NO se entregan productos sin antes coordinar</u>, debido a la gran variedad de bodegas con las que trabajamos.
+            </p>
+        </div>
+    </div>
+    <?php
+    return ob_get_clean();
+}
+
+function frp_html_aviso_antes_de_comprar($contexto = 'producto') {
+    $titulo = 'Aviso importante antes de comprar o retirar';
+    if ($contexto === 'checkout') {
+        $titulo = 'Importante antes de confirmar tu compra';
+    } elseif ($contexto === 'carrito') {
+        $titulo = 'Importante antes de pasar al pago';
+    }
+
+    ob_start();
+    ?>
+    <div class="frp-coord-precompra-box frp-coord-ctx-<?php echo esc_attr($contexto); ?>" role="note">
+        <div class="frp-coord-precompra-header">
+            <span class="frp-coord-precompra-icon">📦</span>
+            <strong><?php echo esc_html($titulo); ?>: Coordinación Previa Obligatoria</strong>
+        </div>
+        <div class="frp-coord-precompra-body">
+            Todos los retiros y compras son <strong>posteriores a la coordinación</strong>. En nuestra sucursal de <strong>Enrique Olivares 224 (La Florida) NO se entregan productos sin antes coordinar</strong>, por la gran variedad de bodegas con las que trabajamos. Una vez realizada tu compra, coordinaremos el traslado de tu repuesto y te avisaremos apenas esté listo para retiro o despacho.
+        </div>
+    </div>
+    <?php
+    return ob_get_clean();
+}
+
+// 7.1 Estilos CSS para el banner superior global y las tarjetas pre-compra
+add_action('wp_head', function () {
+    if (is_admin()) {
+        return;
+    }
+    ?>
+    <style id="frp-coordinacion-bodegas-styles">
+        .frp-coord-top-banner {
+            background: linear-gradient(90deg, #111827 0%, #1f2937 50%, #111827 100%);
+            border-bottom: 3px solid #e94216;
+            color: #ffffff;
+            padding: 10px 16px;
+            font-family: 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 13.5px;
+            line-height: 1.45;
+            position: relative;
+            z-index: 9999;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+        }
+        .frp-coord-top-inner {
+            max-width: 1240px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            text-align: center;
+            flex-wrap: wrap;
+        }
+        .frp-coord-badge {
+            background-color: #e94216;
+            color: #ffffff;
+            font-family: 'Montserrat', sans-serif;
+            font-weight: 700;
+            font-size: 11.5px;
+            letter-spacing: 0.5px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            white-space: nowrap;
+            text-transform: uppercase;
+            box-shadow: 0 1px 4px rgba(233, 66, 22, 0.45);
+        }
+        .frp-coord-top-text {
+            margin: 0 !important;
+            color: #f9fafb !important;
+            font-size: 13.5px;
+            line-height: 1.45;
+        }
+        .frp-coord-top-text strong {
+            color: #fde047;
+            font-weight: 700;
+        }
+        .frp-coord-top-text u {
+            text-decoration-color: #e94216;
+            text-underline-offset: 3px;
+            font-weight: 700;
+            color: #ffffff;
+        }
+        .frp-coord-precompra-box {
+            background: #fffbeb;
+            border: 1.5px solid #f59e0b;
+            border-left: 6px solid #e94216;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin: 14px 0 18px 0;
+            font-family: 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #1f2937;
+            box-shadow: 0 2px 6px rgba(233, 66, 22, 0.08);
+            text-align: left;
+        }
+        .frp-coord-precompra-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-family: 'Montserrat', sans-serif;
+            font-size: 14.5px;
+            font-weight: 700;
+            color: #9a3412;
+            margin-bottom: 6px;
+            line-height: 1.3;
+        }
+        .frp-coord-precompra-icon {
+            font-size: 18px;
+            line-height: 1;
+        }
+        .frp-coord-precompra-body {
+            font-size: 13px;
+            line-height: 1.55;
+            color: #374151;
+        }
+        .frp-coord-precompra-body strong {
+            color: #111827;
+            font-weight: 600;
+        }
+        @media (max-width: 768px) {
+            .frp-coord-top-banner {
+                padding: 9px 12px;
+                font-size: 12px;
+            }
+            .frp-coord-top-text {
+                font-size: 12px;
+            }
+            .frp-coord-precompra-box {
+                padding: 12px 13px;
+            }
+            .frp-coord-precompra-header {
+                font-size: 13.5px;
+            }
+            .frp-coord-precompra-body {
+                font-size: 12.5px;
+            }
+        }
+    </style>
+    <?php
+}, 30);
+
+// 7.2 Inyectar el banner global al abrir el <body> en todas las páginas del sitio
+global $frp_banner_global_impreso;
+$frp_banner_global_impreso = false;
+
+add_action('wp_body_open', function () {
+    if (is_admin()) {
+        return;
+    }
+    global $frp_banner_global_impreso;
+    $frp_banner_global_impreso = true;
+    echo frp_html_banner_global_coordinacion();
+}, 5);
+
+// Fallback por si alguna plantilla personalizada o widget de Elementor no llama a wp_body_open() o a algún hook de WooCommerce
+add_action('wp_footer', function () {
+    if (is_admin()) {
+        return;
+    }
+    $banner_json = wp_json_encode(frp_html_banner_global_coordinacion());
+    $aviso_prod_json = wp_json_encode(frp_html_aviso_antes_de_comprar('producto'));
+    $aviso_cart_json = wp_json_encode(frp_html_aviso_antes_de_comprar('carrito'));
+    $aviso_chk_json  = wp_json_encode(frp_html_aviso_antes_de_comprar('checkout'));
+    ?>
+    <script>
+    (function() {
+        function asegurarAvisosCoordinacionFrp() {
+            // 1. Asegurar Banner Global en la parte superior de todas las secciones
+            if (!document.getElementById('frp-global-coordinacion-banner') && document.body) {
+                var wrap = document.createElement('div');
+                wrap.innerHTML = <?php echo $banner_json; ?>;
+                if (wrap.firstElementChild) {
+                    document.body.insertBefore(wrap.firstElementChild, document.body.firstChild);
+                }
+            }
+
+            // 2. Asegurar aviso antes del botón "Añadir al carrito" en ficha de producto
+            var formCart = document.querySelector('form.cart');
+            if (formCart && !document.querySelector('.frp-coord-ctx-producto')) {
+                var divP = document.createElement('div');
+                divP.innerHTML = <?php echo $aviso_prod_json; ?>;
+                if (divP.firstElementChild) {
+                    formCart.parentNode.insertBefore(divP.firstElementChild, formCart);
+                }
+            }
+
+            // 3. Asegurar aviso en Carrito antes de "Finalizar compra"
+            var btnCheckout = document.querySelector('.wc-proceed-to-checkout, .wp-block-woocommerce-proceed-to-checkout-block');
+            if (btnCheckout && !document.querySelector('.frp-coord-ctx-carrito-boton') && !document.querySelector('.frp-coord-ctx-carrito')) {
+                var divC = document.createElement('div');
+                divC.innerHTML = <?php echo $aviso_cart_json; ?>;
+                if (divC.firstElementChild) {
+                    btnCheckout.insertBefore(divC.firstElementChild, btnCheckout.firstChild);
+                }
+            }
+
+            // 4. Asegurar aviso en Checkout antes de "Realizar el pedido"
+            var formCheckout = document.querySelector('form.checkout, .wp-block-woocommerce-checkout');
+            if (formCheckout && !document.querySelector('.frp-coord-ctx-checkout')) {
+                var divK = document.createElement('div');
+                divK.innerHTML = <?php echo $aviso_chk_json; ?>;
+                if (divK.firstElementChild) {
+                    formCheckout.parentNode.insertBefore(divK.firstElementChild, formCheckout);
+                }
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', asegurarAvisosCoordinacionFrp);
+        } else {
+            asegurarAvisosCoordinacionFrp();
+        }
+    })();
+    </script>
+    <?php
+}, 5);
+
+// 7.3 Mensajes ANTES DE COMPRAR en Ficha de Producto, Catálogo, Mini-Carrito, Carrito, Checkout y Post-Compra
+
+// A) En la Ficha Individual de Producto (justo antes del botón "Añadir al carrito")
+add_action('woocommerce_before_add_to_cart_form', function () {
+    echo frp_html_aviso_antes_de_comprar('producto');
+}, 10);
+
+// B) En la página de Tienda / Categorías / Resultados de Búsqueda de Repuestos
+add_action('woocommerce_before_shop_loop', function () {
+    echo frp_html_aviso_antes_de_comprar('catalogo');
+}, 12);
+
+// C) En el Mini-Carrito desplegable (antes de los botones "Ver carrito / Finalizar compra")
+add_action('woocommerce_widget_shopping_cart_before_buttons', function () {
+    echo '<div style="background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #e94216;border-radius:6px;padding:8px 10px;margin:8px 0 10px 0;font-size:11.5px;line-height:1.4;color:#1f2937;"><strong>⚠️ Coordinación previa obligatoria:</strong> Todos los retiros y compras son posteriores a la coordinación. En <strong>Enrique Olivares 224</strong> no se entregan productos sin antes coordinar por la gran variedad de bodegas con las que trabajamos.</div>';
+}, 5);
+
+// D) En la página del Carrito (arriba de la tabla y antes del botón Finalizar Compra)
+add_action('woocommerce_before_cart', function () {
+    echo frp_html_aviso_antes_de_comprar('carrito');
+}, 10);
+
+add_action('woocommerce_proceed_to_checkout', function () {
+    echo frp_html_aviso_antes_de_comprar('carrito-boton');
+}, 5);
+
+// E) En la página de Checkout / Finalizar Compra (arriba del formulario y justo antes del botón Realizar el pedido)
+add_action('woocommerce_before_checkout_form', function () {
+    echo frp_html_aviso_antes_de_comprar('checkout');
+}, 5);
+
+add_action('woocommerce_review_order_before_submit', function () {
+    echo frp_html_aviso_antes_de_comprar('checkout-submit');
+}, 10);
+
+// F) En la página de Pedido Recibido / Gracias por tu compra
+add_action('woocommerce_thankyou', function () {
+    echo frp_html_aviso_antes_de_comprar('postcompra');
+}, 5);

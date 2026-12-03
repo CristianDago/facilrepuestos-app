@@ -4363,7 +4363,7 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
         esEjecutivoHumano: true,
         autorNombre: String(ejecutivoNombre || 'Repuestín · Ejecutivo en vivo').trim(),
         texto: textoLimpio,
-        fotoUrl: String(fotoUrl || '').trim() || undefined,
+        fotoUrl: String(fotoUrl || '').trim() || '',
         creadoEn: now,
         trazaCascada: {
           accionTomada: 'respuesta_ejecutivo_humano',

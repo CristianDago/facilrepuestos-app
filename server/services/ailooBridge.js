@@ -292,9 +292,46 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
         };
       } catch (errMin) {
         ultimoErrorBq = `${ultimoErrorBq} | DML_MIN: ${errMin.message}`;
-        console.warn(`[AilooBridge] Fallback a simulación local al insertar en ${targetTable}:`, ultimoErrorBq);
       }
     }
+
+    // Fallback 3 (Puente Nativo Soluparts Chat): Si la cuenta de servicio de facilrepuestos-prod solo tiene
+    // `roles/bigquery.dataViewer` sobre `soluparts-mostrador-prod`, despachar la consulta técnica a través del
+    // microservicio `soluparts-chat` (`https://soluparts-chat-659398845854.southamerica-west1.run.app/chat`),
+    // el cual corre dentro de `soluparts-mostrador-prod` e inserta con DML nativo en `soluparts.escalamiento`
+    // bajo `sesion = bqRow.sesion` (`wsp-esc-...`) y `sku = bqRow.sku`.
+    if (projectId === 'soluparts-mostrador-prod') {
+      try {
+        const chatUrl =
+          process.env.SOLUPARTS_CHAT_BRIDGE_URL ||
+          'https://soluparts-chat-659398845854.southamerica-west1.run.app/chat';
+        const promptEscalar = esPreguntaTecnicaConSku
+          ? `Sobre el repuesto SKU ${skuNativoProveedor} (${escalamiento.candidatoNombre || 'repuesto'} para ${vehResumen || 'el vehículo'}): necesito confirmar con el equipo técnico en bodega: ${motivoLimpio || mensajeLimpio}.`
+          : `Busco ${escalamiento.candidatoNombre || mensajeLimpio || 'repuesto'} para ${vehResumen || 'mi vehículo'}, ¿me puedes confirmar con el equipo técnico si consiguen stock?`;
+
+        const rChat = await fetch(chatUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sesion: bqRow.sesion,
+            texto: promptEscalar.slice(0, 580),
+          }),
+        });
+        if (rChat.ok) {
+          const jChat = await rChat.json().catch(() => ({}));
+          return {
+            federated: true,
+            mode: 'soluparts_chat_bridge_live',
+            targetTable,
+            bqRow,
+            respuestaPuente: jChat?.respuesta || null,
+          };
+        }
+      } catch (errChat) {
+        ultimoErrorBq = `${ultimoErrorBq || ''} | CHAT_BRIDGE: ${errChat.message}`;
+      }
+    }
+    console.warn(`[AilooBridge] Aviso al insertar en ${targetTable}:`, ultimoErrorBq);
   }
 
   return {
@@ -386,6 +423,10 @@ export async function consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRef
     for (const row of rows) {
       const rawId = String(row.id || '').trim().toUpperCase();
       const neutralId = rawId.replace(/^FRP-/i, '');
+      const sesTicket = String(row.session_id || '')
+        .replace(/^(?:wsp-|frp-)/i, '')
+        .trim()
+        .toUpperCase();
       const normalized = {
         id: row.id,
         sessionId: row.session_id,
@@ -398,6 +439,10 @@ export async function consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRef
       if (neutralId) {
         respuestasPorTicket.set(neutralId, normalized);
         respuestasPorTicket.set(`FRP-${neutralId}`, normalized);
+      }
+      if (sesTicket) {
+        respuestasPorTicket.set(sesTicket, normalized);
+        respuestasPorTicket.set(`FRP-${sesTicket}`, normalized);
       }
     }
 

@@ -1012,4 +1012,15 @@ router.post('/nodos/:id/sync-catalogo', requireAdmin, async (req, res, next) => 
   }
 });
 
+// ─── DELETE /api/escalamientos/:id ──────────────────────────────────────
+router.delete('/:id', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    await db.collection('escalamientos_ia').doc(id).delete();
+    res.json({ success: true, data: { id, eliminado: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

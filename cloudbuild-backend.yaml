@@ -1,3 +1,4 @@
+# Deploy backend Cloud Run (facilrepuestos-api + facilrepuestos-agente-web)
 steps:
   - name: 'gcr.io/cloud-builders/docker'
     args: ['build', '-t', 'gcr.io/$PROJECT_ID/facilrepuestos-api', '.']

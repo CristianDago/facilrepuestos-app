@@ -336,9 +336,11 @@ async function obtenerCatalogoDesdeApiAilooDirecta(nodo, token) {
   }
   const facData = await facRes.json();
   const facilities = facData.facilities || [];
-  // Solo TIENDA (0) y BODEGA (2) son vendibles; MERMA (5) son Garantías
+  // Solo TIENDA (0) y BODEGA (2) son vendibles; MERMA (5) son Garantías. Se excluye 100% Soluparts La Serena.
   const vendiblesSet = new Set(
-    facilities.filter(f => f.type === 0 || f.type === 2).map(f => f.id)
+    facilities
+      .filter(f => (f.type === 0 || f.type === 2) && !/serena/i.test(String(f.name || f.facilityName || '')))
+      .map(f => f.id)
   );
 
   const invRes = await fetch(`${baseUrl}/inventory/all/list`, { headers });
@@ -362,7 +364,8 @@ async function obtenerCatalogoDesdeApiAilooDirecta(nodo, token) {
     const prodId = item.productId || item.sku || item.code;
     if (!prodId) continue;
 
-    const esVendible = vendiblesSet.size === 0 || vendiblesSet.has(item.facilityId);
+    const esSerena = /serena/i.test(String(item.facilityName || ''));
+    const esVendible = !esSerena && (vendiblesSet.size === 0 || vendiblesSet.has(item.facilityId));
     const qty = esVendible ? Math.max(0, Number(item.quantity) || 0) : 0;
     const price = Math.max(0, Number(item.price) || 0);
 
@@ -507,19 +510,20 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
           STRING_AGG(DISTINCT cilindrada, ',') AS cilindradas_compatibles,
           MIN(anio_desde) AS anio_desde,
           MAX(anio_hasta) AS anio_hasta,
-          MAX(IFNULL(stock, 0)) AS stock_disponible,
+          MAX(IFNULL(stock_santiago, 0) + IFNULL(stock_rancagua, 0)) AS stock_disponible,
           MAX(IFNULL(stock_santiago, 0)) AS stock_santiago,
           MAX(IFNULL(stock_rancagua, 0)) AS stock_rancagua,
-          MAX(IFNULL(stock_serena, 0)) AS stock_serena,
+          0 AS stock_serena,
           MAX(IFNULL(sucursales_con_stock, 0)) AS sucursales_con_stock,
           MAX(IFNULL(precio, 0)) AS costo_neto,
           LOGICAL_OR(IFNULL(publicado_web, false)) AS publicado_web,
           ANY_VALUE(
             (SELECT STRING_AGG(CONCAT(s.sucursal, ' (', CAST(CAST(s.cantidad AS INT64) AS STRING), ')'), ' · ')
-             FROM UNNEST(sucursales) s)
+             FROM UNNEST(sucursales) s
+             WHERE UPPER(IFNULL(s.sucursal, '')) NOT LIKE '%SERENA%')
           ) AS ubicacion_bodega
         FROM \`${fullView}\`
-        WHERE IFNULL(stock, 0) > 0 AND IFNULL(precio, 0) > 0
+        WHERE (IFNULL(stock_santiago, 0) + IFNULL(stock_rancagua, 0)) > 0 AND IFNULL(precio, 0) > 0
         GROUP BY producto_id
       `;
       const res = await bigquery.jobs.query({
@@ -590,7 +594,13 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
   // Regla de negocio Soluparts: el precio de venta de Soluparts es el mismo precio de venta en FácilRepuestos (margen 0%)
   const margenPct = nodo.id === 'soluparts' ? 0 : Number(nodo.margenPct ?? 0);
   const precioVenta = calcularPrecioPublicoFrp(costoNeto, margenPct);
-  const stock = Math.max(0, Number(raw.stock_disponible ?? raw.stock ?? 0));
+  // Regla oficial FácilRepuestos: NO se trabaja con stock de Soluparts La Serena (stockSerena = 0).
+  const stockStgo = Math.max(0, Number(raw.stock_santiago ?? docExistente?.stockSantiago ?? 0));
+  const stockRanc = Math.max(0, Number(raw.stock_rancagua ?? docExistente?.stockRancagua ?? 0));
+  const tieneDesgloseZonas = raw.stock_santiago !== undefined || raw.stock_rancagua !== undefined;
+  const stock = tieneDesgloseZonas
+    ? Math.max(0, stockStgo + stockRanc)
+    : Math.max(0, Number(raw.stock_disponible ?? raw.stock ?? 0));
 
   // Unir marcas compatibles en MAYÚSCULAS para compatibilidad con filtros de Inventario y POS
   const marcasBase = Array.isArray(raw.marcas_compatibles)
@@ -753,12 +763,12 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
     origen: String(raw.origen_pais || docExistente?.origen || '').trim().toUpperCase(),
     descripcion: docExistente?.descripcion || `Catálogo federado ${nodo.nombre} (${skuPublicoFrp})`,
     stock,
-    stockSantiago: Number(raw.stock_santiago ?? docExistente?.stockSantiago ?? stock),
-    stockRancagua: Number(raw.stock_rancagua ?? docExistente?.stockRancagua ?? 0),
-    stockSerena: Number(raw.stock_serena ?? docExistente?.stockSerena ?? 0),
-    stockCentro: Number((Number(raw.stock_santiago) || 0) + (Number(raw.stock_rancagua) || 0)) || Number(docExistente?.stockCentro ?? stock),
-    stockNorte: Number(raw.stock_serena ?? docExistente?.stockNorte ?? 0),
-    sucursalesConStock: Number(raw.sucursales_con_stock ?? docExistente?.sucursalesConStock ?? (stock > 0 ? 1 : 0)),
+    stockSantiago: tieneDesgloseZonas ? stockStgo : stock,
+    stockRancagua: tieneDesgloseZonas ? stockRanc : 0,
+    stockSerena: 0,
+    stockCentro: stock,
+    stockNorte: 0,
+    sucursalesConStock: stock > 0 ? Math.max(1, (stockStgo > 0 ? 1 : 0) + (stockRanc > 0 ? 1 : 0)) : 0,
     stockReservado: Number(docExistente?.stockReservado || 0),
     stockMinimo: docExistente?.stockMinimo ?? 2,
     unidad: docExistente?.unidad || 'unidad',

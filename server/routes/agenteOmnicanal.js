@@ -3152,13 +3152,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
           scoreTotal: scoreRepuesto + scoreVehiculo,
         };
       })
-      .filter(
-        (c) =>
+      .filter((c) => {
+        const stockSinSerena =
+          c.item.nodoAilooId === 'soluparts' &&
+          (c.item.stockSantiago !== undefined || c.item.stockRancagua !== undefined)
+            ? Math.max(0, Number(c.item.stockSantiago || 0) + Number(c.item.stockRancagua || 0))
+            : Number(c.item.stock || 0);
+        return (
           c.scoreRepuesto >= 4 &&
           c.scoreVehiculo >= 0 &&
           c.scoreTotal >= 8 &&
-          Number(c.item.stock || 0) > 0
-      )
+          stockSinSerena > 0
+        );
+      })
       .sort((a, b) => b.scoreTotal - a.scoreTotal)
       .slice(0, pideParODos ? 2 : 1);
 
@@ -3217,7 +3223,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
             (item.nodoAilooId === 'soluparts'
               ? 'Soluparts (Ailoo Enterprise)'
               : 'Bodega Local FácilRepuestos'),
-          stock: Number(item.stock || 0),
+          stock:
+            item.nodoAilooId === 'soluparts' &&
+            (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+              ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
+              : Number(item.stock || 0),
           cantidad: 1,
           precioCostoProveedor: costo,
           margenPct,

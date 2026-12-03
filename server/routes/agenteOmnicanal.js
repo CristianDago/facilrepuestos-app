@@ -670,9 +670,25 @@ const MODELOS_A_MARCA = {
   FORTUNER: 'TOYOTA',
   MG3: 'MG',
   MG5: 'MG',
+  MG6: 'MG',
+  'MG 350': 'MG',
+  MG350: 'MG',
+  '350': 'MG',
+  'MG 360': 'MG',
+  MG360: 'MG',
+  '360': 'MG',
+  'MG 550': 'MG',
+  MG550: 'MG',
+  '550': 'MG',
+  'MG 750': 'MG',
+  MG750: 'MG',
+  '750': 'MG',
+  'MG GT': 'MG',
+  MGGT: 'MG',
   ZS: 'MG',
   ZX: 'MG',
   RX5: 'MG',
+  HS: 'MG',
   T60: 'MAXUS',
   G10: 'MAXUS',
   V80: 'MAXUS',
@@ -964,6 +980,19 @@ const STOPWORDS_BUSQUEDA = new Set([
   'NECESITO',
   'BUSCO',
   'COTIZAR',
+  'ANO',
+  'ANOS',
+  'BUENAS',
+  'NOCHES',
+  'TARDES',
+  'DIAS',
+  'GRACIAS',
+  'SALUDOS',
+  'CORDIALES',
+  'ATENTO',
+  'ATENTA',
+  'HOLA',
+  'MUCHAS',
 ]);
 
 /**
@@ -985,6 +1014,7 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\b(SANYON|SAN\s+YONG|SSANG\s+YONG)\b/gi, 'SSANGYONG'],
     [/\b(GREATWALL|GRET\s+WALL|G\.?\s*WALL)\b/gi, 'GREAT WALL'],
     [/\bGREAT\s+WALL\s+([567])\b/gi, 'GREAT WALL WINGLE $1'],
+    [/\bMG\s*(350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
     [/\bMARCHA\s+ATR[AÁ]S\b/gi, 'REVERSA'],
     [/\bVOLEX\b/gi, 'VOLEEX'],
     [/\bALVIN\b/gi, 'ALSVIN'],
@@ -994,9 +1024,24 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bSC15\b/gi, 'CS15'],
     [/\bTIGGO2\b/gi, 'TIGGO 2'],
     [/\bTIGGO3\b/gi, 'TIGGO 3'],
+    [/\b(STANDART|EST[AÁ]NDAR|STD)\b/gi, 'STANDARD'],
     // Piezas con errores fonéticos reales en los chats y plurales compuestos
     [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/gi, 'EMBRAGUE'],
     [/\b(FUJIAS|BUJIQS|BUGIAS|BUJIAS)\b/gi, 'BUJIA'],
+    [/\bPISTONES\b/gi, 'PISTON'],
+    [/\bVALVULAS\b/gi, 'VALVULA'],
+    [/\bRETENES\b/gi, 'RETEN'],
+    [/\bSOPORTES\b/gi, 'SOPORTE'],
+    [/\bSENSORES\b/gi, 'SENSOR'],
+    [/\bFILTROS\b/gi, 'FILTRO'],
+    [/\bCORREAS\b/gi, 'CORREA'],
+    [/\bRADIADORES\b/gi, 'RADIADOR'],
+    [/\bTERMOSTATOS\b/gi, 'TERMOSTATO'],
+    [/\bALTERNADORES\b/gi, 'ALTERNADOR'],
+    [/\bHOMOCINETICAS\b/gi, 'HOMOCINETICA'],
+    [/\bCREMALLERAS\b/gi, 'CREMALLERA'],
+    [/\bEMPAQUETADURAS\b/gi, 'EMPAQUETADURA'],
+    [/\bINYECTORES\b/gi, 'INYECTOR'],
     [/\bBOCO\b/gi, 'OPTICO FOCO'],
     [/\bMASAS?\s+(DELANTERAS?|TRASERAS?|RUEDAS?)\b/gi, 'MAZA $1'],
     [/\bMASAS\b/gi, 'MAZAS'],
@@ -3256,6 +3301,23 @@ export async function ejecutarCascadaAgenteOmnicanal({
           ) {
             scoreRepuesto += 3;
           }
+        }
+
+        // Si la subconsulta pide específicamente ANILLOS (sin pedir PISTON), priorizar el juego de anillos suelto sobre el juego de pistón con anillos
+        if (
+          (sub.tokensRepuesto.includes('ANILLO') || sub.tokensRepuesto.includes('ANILLOS')) &&
+          !sub.tokensRepuesto.includes('PISTON') &&
+          /^ANILLOS?\b/.test(nombreItemNorm)
+        ) {
+          scoreRepuesto += 4;
+        }
+        // Si pide PISTON (y no PASADOR), evitar que gane un "PASADOR DE PISTON" suelto sobre el "JUEGO PISTON"
+        if (
+          sub.tokensRepuesto.includes('PISTON') &&
+          !sub.tokensRepuesto.includes('PASADOR') &&
+          /^(?:JUEGO\s+)?PASADOR\b/.test(nombreItemNorm)
+        ) {
+          scoreRepuesto -= 15;
         }
 
         // Filtro direccional Izquierdo (Piloto / LH) vs Derecho (Copiloto / RH)

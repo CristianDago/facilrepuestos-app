@@ -539,6 +539,7 @@ router.post('/', async (req, res, next) => {
         motivoEscalamiento: motivoSanitizado,
         respuestaAgentePreliminar,
         transcripcionAudio: audioSanitizado,
+        candidatoInventarioId,
         candidatoCodigo,
         candidatoNombre,
         creadoEn: now,

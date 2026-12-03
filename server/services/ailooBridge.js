@@ -155,48 +155,75 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
     nodo?.datasetId === 'soluparts_ailoo' || (!nodo?.datasetId && nodo?.id === 'soluparts')
       ? 'soluparts'
       : nodo?.datasetId || 'soluparts';
-  const tableId = nodo?.tablaEscalamientos || 'escalamientos';
+  // En Soluparts (`soluparts-mostrador-prod.soluparts`), la tabla productiva que lee `portal.soluparts.cl/escalamiento` se llama `escalamiento` (singular)
+  const rawTable = nodo?.tablaEscalamientos || 'escalamiento';
+  const tableId =
+    projectId === 'soluparts-mostrador-prod' && rawTable === 'escalamientos'
+      ? 'escalamiento'
+      : rawTable;
   const targetTable = `${projectId}.${datasetId}.${tableId}`;
 
   const audioLimpio = sanitizarTextoParaProveedor(escalamiento.transcripcionAudio || '');
   const mensajeLimpio = sanitizarTextoParaProveedor(escalamiento.mensajeCliente || '');
   const motivoLimpio = sanitizarTextoParaProveedor(escalamiento.motivoEscalamiento || '');
-  const respuestaPrelimLimpia = sanitizarTextoParaProveedor(escalamiento.respuestaAgentePreliminar || '');
   const skuNativoProveedor = String(escalamiento.candidatoCodigo || '')
     .replace(/^FRP-(?:SOL|GLB|LOC|WSP|EXP)-/i, '')
-    .trim();
+    .trim()
+    .toUpperCase();
 
-  const contextoVehiculo = [
-    escalamiento.patente ? `Patente: ${escalamiento.patente}` : null,
-    escalamiento.marcaVehiculo ? `Marca: ${escalamiento.marcaVehiculo}` : null,
-    escalamiento.modeloVehiculo ? `Modelo: ${escalamiento.modeloVehiculo}` : null,
-    escalamiento.anioVehiculo ? `Año: ${escalamiento.anioVehiculo}` : null,
-    escalamiento.motorVehiculo ? `Motor: ${escalamiento.motorVehiculo}` : null,
-    escalamiento.vinVehiculo ? `VIN: ${escalamiento.vinVehiculo}` : null,
-    audioLimpio ? `Audio transcrito: "${audioLimpio}"` : null,
-    skuNativoProveedor ? `SKU consultado: ${skuNativoProveedor} (${escalamiento.candidatoNombre || ''})` : null,
+  // Extraer id_ailoo numérico si viene en candidatoInventarioId (ej. "ailoo_soluparts_3521618" -> 3521618)
+  const matchIdAiloo = String(escalamiento.candidatoInventarioId || '').match(/(\d{5,10})$/);
+  const productoIdNum = matchIdAiloo ? Number(matchIdAiloo[1]) : null;
+
+  const marcaLimpia = String(escalamiento.marcaVehiculo || '').trim().toUpperCase() || null;
+  const modeloLimpio = String(escalamiento.modeloVehiculo || '').trim().toUpperCase() || null;
+  const vehResumen = [
+    marcaLimpia,
+    modeloLimpio,
+    escalamiento.anioVehiculo ? String(escalamiento.anioVehiculo) : null,
+    escalamiento.motorVehiculo ? `Motor ${escalamiento.motorVehiculo}` : null,
+    escalamiento.vinVehiculo ? `VIN ${escalamiento.vinVehiculo}` : null,
+    escalamiento.patente ? `Patente ${escalamiento.patente}` : null,
   ]
     .filter(Boolean)
-    .join(' | ');
+    .join(' · ');
 
   const rawRefCode = String(escalamiento.ticketRef || escalamiento.id || '').trim();
-  // Ocultar por completo cualquier rastro de FácilRepuestos o siglas FRP en la tabla de Soluparts
   const neutralRef = rawRefCode.replace(/^FRP-/i, '');
+
+  // `portal.soluparts.cl/escalamiento` agrupa en 2 pestañas según `motivo`:
+  //  1) 'PREGUNTA_SIN_DATO' -> Pestaña "Responder preguntas" (agrupada por `sku`, `marca`, `modelo`, `pregunta`)
+  //  2) 'BUSQUEDA_STOCK'    -> Pestaña "Buscar piezas" (formato "BÚSQUEDA DE STOCK — <pieza> para <vehículo>")
+  const esPreguntaTecnicaConSku = Boolean(skuNativoProveedor);
+  const motivoPortalSoluparts = esPreguntaTecnicaConSku ? 'PREGUNTA_SIN_DATO' : 'BUSQUEDA_STOCK';
+
+  const detallePregunta = [
+    vehResumen ? `[${vehResumen}]` : null,
+    motivoLimpio || null,
+    mensajeLimpio && !motivoLimpio.includes(mensajeLimpio) ? `Cliente indica: "${mensajeLimpio}"` : null,
+    audioLimpio ? `Audio: "${audioLimpio}"` : null,
+  ]
+    .filter(Boolean)
+    .join(' — ')
+    .slice(0, 500);
+
+  const preguntaPortal = esPreguntaTecnicaConSku
+    ? detallePregunta || mensajeLimpio || `Confirmar especificación técnica de ${skuNativoProveedor}`
+    : `BÚSQUEDA DE STOCK — ${escalamiento.candidatoNombre || mensajeLimpio || 'Repuesto'} para ${vehResumen || 'Vehículo'}`.slice(0, 500);
+
   const bqRow = {
     id: neutralRef,
-    session_id: `wsp-${neutralRef.toLowerCase()}`,
+    sesion: `wsp-${neutralRef.toLowerCase()}`,
     canal: 'whatsapp',
-    // Jamás se muestra ni el teléfono del cliente ni el nombre de FácilRepuestos
     telefono: `Consulta #${neutralRef}`,
-    mensaje_cliente: mensajeLimpio,
-    motivo: motivoLimpio,
-    respuesta_agente: respuestaPrelimLimpia,
-    contexto: contextoVehiculo,
-    estado: 'pendiente',
-    respuesta_mostrador: null,
-    respondido_por: null,
+    pregunta: preguntaPortal,
+    producto_id: productoIdNum,
+    sku: skuNativoProveedor || null,
+    marca: marcaLimpia,
+    modelo: modeloLimpio,
+    motivo: motivoPortalSoluparts,
+    estado: 'PENDIENTE',
     creado_en: escalamiento.creadoEn || new Date().toISOString(),
-    respondido_en: null,
   };
 
   let ultimoErrorBq = null;
@@ -207,39 +234,18 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
     const bigquery = google.bigquery({ version: 'v2', auth });
     const bqJobProjectId = process.env.FIREBASE_PROJECT_ID || 'facilrepuestos-prod';
 
-    // Intento 1: Streaming insert directo con tabledata.insertAll
-    try {
-      const insRes = await bigquery.tabledata.insertAll({
-        projectId,
-        datasetId,
-        tableId,
-        requestBody: {
-          rows: [{ insertId: bqRow.id, json: bqRow }],
-        },
-      });
-      const insErrs = insRes?.data?.insertErrors;
-      if (!Array.isArray(insErrs) || insErrs.length === 0) {
-        return {
-          federated: true,
-          mode: 'bigquery_live',
-          targetTable,
-          bqRow,
-        };
-      }
-      ultimoErrorBq = JSON.stringify(insErrs[0]?.errors || insErrs);
-    } catch (err) {
-      ultimoErrorBq = err.message;
-    }
-
-    // Intento 2: DML INSERT INTO facturando el job en facilrepuestos-prod (southamerica-west1)
+    // IMPORTANTE (regla de Soluparts escalamiento.py línea 185):
+    // Insertar por SQL DML (`INSERT INTO`), NO por streaming (`insertAll`), porque el streaming deja la fila
+    // bloqueada entre 30 y 90 min impidiendo que `portal.soluparts.cl/escalamiento` haga `UPDATE ... SET estado = 'RESUELTO'`.
     try {
       const escSql = (val) =>
         val === null || val === undefined ? 'NULL' : `'${String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+      const pidSql = Number.isFinite(productoIdNum) && productoIdNum > 0 ? String(productoIdNum) : 'NULL';
       const dmlQuery = `
         INSERT INTO \`${targetTable}\`
-          (id, session_id, canal, telefono, mensaje_cliente, motivo, respuesta_agente, contexto, estado, respuesta_mostrador, respondido_por, creado_en, respondido_en)
+          (id, creado_en, sesion, canal, telefono, pregunta, producto_id, sku, marca, modelo, motivo, estado)
         VALUES
-          (${escSql(bqRow.id)}, ${escSql(bqRow.session_id)}, ${escSql(bqRow.canal)}, ${escSql(bqRow.telefono)}, ${escSql(bqRow.mensaje_cliente)}, ${escSql(bqRow.motivo)}, ${escSql(bqRow.respuesta_agente)}, ${escSql(bqRow.contexto)}, ${escSql(bqRow.estado)}, NULL, NULL, TIMESTAMP(${escSql(bqRow.creado_en)}), NULL)
+          (${escSql(bqRow.id)}, CURRENT_TIMESTAMP(), ${escSql(bqRow.sesion)}, ${escSql(bqRow.canal)}, ${escSql(bqRow.telefono)}, ${escSql(bqRow.pregunta)}, ${pidSql}, ${escSql(bqRow.sku)}, ${escSql(bqRow.marca)}, ${escSql(bqRow.modelo)}, ${escSql(bqRow.motivo)}, 'PENDIENTE')
       `;
       await bigquery.jobs.query({
         projectId: bqJobProjectId,
@@ -256,9 +262,38 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
         targetTable,
         bqRow,
       };
-    } catch (err2) {
-      ultimoErrorBq = `${ultimoErrorBq || ''} | DML: ${err2.message}`;
-      console.warn(`[AilooBridge] Fallback a simulación local al insertar en ${targetTable}:`, ultimoErrorBq);
+    } catch (errDml) {
+      ultimoErrorBq = `DML: ${errDml.message}`;
+      // Fallback por si la tabla solo tiene las 10 columnas base sin marca/modelo
+      try {
+        const escSql = (val) =>
+          val === null || val === undefined ? 'NULL' : `'${String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+        const pidSql = Number.isFinite(productoIdNum) && productoIdNum > 0 ? String(productoIdNum) : 'NULL';
+        const dmlQueryMin = `
+          INSERT INTO \`${targetTable}\`
+            (id, creado_en, sesion, canal, telefono, pregunta, producto_id, sku, motivo, estado)
+          VALUES
+            (${escSql(bqRow.id)}, CURRENT_TIMESTAMP(), ${escSql(bqRow.sesion)}, ${escSql(bqRow.canal)}, ${escSql(bqRow.telefono)}, ${escSql(bqRow.pregunta)}, ${pidSql}, ${escSql(bqRow.sku)}, ${escSql(bqRow.motivo)}, 'PENDIENTE')
+        `;
+        await bigquery.jobs.query({
+          projectId: bqJobProjectId,
+          requestBody: {
+            query: dmlQueryMin,
+            useLegacySql: false,
+            location: 'southamerica-west1',
+            timeoutMs: 15000,
+          },
+        });
+        return {
+          federated: true,
+          mode: 'bigquery_live_dml_min',
+          targetTable,
+          bqRow,
+        };
+      } catch (errMin) {
+        ultimoErrorBq = `${ultimoErrorBq} | DML_MIN: ${errMin.message}`;
+        console.warn(`[AilooBridge] Fallback a simulación local al insertar en ${targetTable}:`, ultimoErrorBq);
+      }
     }
   }
 
@@ -272,7 +307,7 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
 }
 
 /**
- * Consulta en BigQuery (`soluparts-mostrador-prod.soluparts.escalamientos`) si los tickets enviados
+ * Consulta en BigQuery (`soluparts-mostrador-prod.soluparts.escalamiento`) si los tickets enviados
  * desde FácilRepuestos ya fueron respondidos por el mostrador en `portal.soluparts.cl/escalamiento`.
  */
 export async function consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRefs = []) {
@@ -288,7 +323,11 @@ export async function consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRef
     nodo?.datasetId === 'soluparts_ailoo' || (!nodo?.datasetId && nodo?.id === 'soluparts')
       ? 'soluparts'
       : nodo?.datasetId || 'soluparts';
-  const tableId = nodo?.tablaEscalamientos || 'escalamientos';
+  const rawTable = nodo?.tablaEscalamientos || 'escalamiento';
+  const tableId =
+    projectId === 'soluparts-mostrador-prod' && rawTable === 'escalamientos'
+      ? 'escalamiento'
+      : rawTable;
   const fullTable = `${projectId}.${datasetId}.${tableId}`;
 
   try {
@@ -315,14 +354,14 @@ export async function consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRef
     const query = `
       SELECT
         CAST(id AS STRING) AS id,
-        CAST(session_id AS STRING) AS session_id,
+        CAST(sesion AS STRING) AS session_id,
         CAST(estado AS STRING) AS estado,
-        CAST(respuesta_mostrador AS STRING) AS respuesta_mostrador,
+        CAST(comentario AS STRING) AS respuesta_mostrador,
         CAST(respondido_por AS STRING) AS respondido_por,
         CAST(respondido_en AS STRING) AS respondido_en
       FROM \`${fullTable}\`
-      WHERE (CAST(id AS STRING) IN (${inList}) OR CAST(session_id AS STRING) IN (${sessionList}))
-        AND (LOWER(IFNULL(estado, '')) = 'respondido' OR (respuesta_mostrador IS NOT NULL AND TRIM(respuesta_mostrador) != ''))
+      WHERE (CAST(id AS STRING) IN (${inList}) OR CAST(sesion AS STRING) IN (${sessionList}))
+        AND (UPPER(IFNULL(estado, '')) IN ('RESUELTO', 'RESPONDIDO', 'ENCONTRADO', 'CONTACTADO') OR (comentario IS NOT NULL AND TRIM(comentario) != ''))
     `;
 
     const res = await bigquery.jobs.query({

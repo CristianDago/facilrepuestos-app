@@ -786,6 +786,17 @@ const MODELOS_A_MARCA = {
   V3: 'BRILLIANCE',
   V5: 'BRILLIANCE',
   F0: 'BYD',
+  F3: 'BYD',
+  LC: 'GEELY',
+  CK: 'GEELY',
+  MK: 'GEELY',
+  EC7: 'GEELY',
+  EMGRAND: 'GEELY',
+  COOLRAY: 'GEELY',
+  GX3: 'GEELY',
+  AZKARRA: 'GEELY',
+  OKAVANGO: 'GEELY',
+  X7: 'GEELY',
 };
 
 const COMUNAS_Y_CIUDADES_CHILE = [
@@ -937,6 +948,12 @@ const STOPWORDS_BUSQUEDA = new Set([
  */
 function normalizarTextoAutomotriz(texto = '') {
   let t = String(texto || '');
+  // Si el cliente pega un enlace de producto de nuestra propia tienda `https://facilrepuestos.cl/producto/manilla-exterior-.../`,
+  // convertir el slug de la URL en palabras normales separadas por espacio para que el buscador identifique pieza y vehículo.
+  t = t.replace(
+    /https?:\/\/(?:www\.)?facilrepuestos\.cl\/producto\/([a-zA-Z0-9_-]+)\/?/gi,
+    (_m, slug) => String(slug || '').replace(/[-_]+/g, ' ')
+  );
   const reemplazos = [
     // Marcas y modelos mal escritos frecuentemente en WhatsApp
     [/\b(DONFEN|DONG\s*FENG|DONGFENG|DFLM|DFM\s+DONGFENG)\b/gi, 'DFM'],
@@ -3958,6 +3975,8 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       vehiculoContexto,
       actualizarMensajesLectura,
       escalamientosAbiertos,
+      carritoCotizado: carritoCotizadoInput,
+      solicitudesWspAbiertas,
     } = req.body || {};
 
     const docRef = db.collection(COLECCION_SESIONES_AGENTE).doc(id);
@@ -4039,10 +4058,11 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       controlHumanoPor: controlHumanoActivo ? String(ejecutivoNombre).trim() : null,
       controlHumanoActualizadoEn: now,
       mensajes: mensajesCorregidos,
-      carritoCotizado: carritoCorregido,
+      carritoCotizado: Array.isArray(carritoCotizadoInput) ? carritoCotizadoInput : carritoCorregido,
       ...(comunaCliente !== undefined ? { comunaCliente } : {}),
       ...(vehiculoContexto && typeof vehiculoContexto === 'object' ? { vehiculoContexto } : {}),
       ...(Array.isArray(escalamientosAbiertos) ? { escalamientosAbiertos } : {}),
+      ...(Array.isArray(solicitudesWspAbiertas) ? { solicitudesWspAbiertas } : {}),
       updatedAt: now,
     };
 

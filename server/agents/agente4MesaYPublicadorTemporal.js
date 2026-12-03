@@ -1268,40 +1268,73 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
             ).trim();
 
             if (textoOcr) {
-              const extraidoPadron = extraerDatosPadronDesdeTextoOcr(textoOcr);
-              const tieneDatosPadron = Boolean(
-                extraidoPadron.marcaVehiculo ||
-                  extraidoPadron.modeloVehiculo ||
-                  extraidoPadron.patenteDetectada ||
-                  extraidoPadron.vinDetectado
+              // Primero verificar si es una foto/captura de nuestra propia página web `facilrepuestos.cl` (ej. mostrando SKU FRP-SOL-MAN-079 o "AÑADIR AL CARRITO")
+              const matchSkuFrpOcr = textoOcr.match(/\b(FRP-[A-Z]{2,4}-[A-Z0-9-]+)\b/i);
+              const esCapturaTiendaWeb =
+                Boolean(matchSkuFrpOcr) ||
+                /\b(A[ÑN]ADIR\s+AL\s+CARRITO|FACIL\s*REPUESTOS|CAT[AÁ]LOGO\s+FEDERADO|HAY\s+EXISTENCIAS)\b/i.test(
+                  textoOcr
+                );
+              const matchTituloPara = textoOcr.match(
+                /\b([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9\s/().-]{4,70}?)\s+para\s+([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9\s,./-]{2,45})/i
               );
-              const resumenOcr = tieneDatosPadron
-                ? `Padrón / Documento: ${[
-                    extraidoPadron.marcaVehiculo,
-                    extraidoPadron.modeloVehiculo,
-                    extraidoPadron.anioVehiculo ? `año ${extraidoPadron.anioVehiculo}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}${
-                    extraidoPadron.patenteDetectada ? `, Patente ${extraidoPadron.patenteDetectada}` : ''
-                  }${extraidoPadron.motorVehiculo ? `, Motor ${extraidoPadron.motorVehiculo}` : ''}${
-                    extraidoPadron.vinDetectado ? `, Chasis/VIN ${extraidoPadron.vinDetectado}` : ''
-                  }`
-                : textoOcr.replace(/\s+/g, ' ').slice(0, 180);
 
-              parsed = {
-                transcripcionAudio: '',
-                repuestoDetectado: '',
-                codigoOemDetectado: '',
-                patenteDetectada: extraidoPadron.patenteDetectada,
-                vinDetectado: extraidoPadron.vinDetectado,
-                marcaVehiculo: extraidoPadron.marcaVehiculo,
-                modeloVehiculo: extraidoPadron.modeloVehiculo,
-                anioVehiculo: extraidoPadron.anioVehiculo,
-                motorVehiculo: extraidoPadron.motorVehiculo,
-                descripcionVisual: resumenOcr,
-                textoSintetizadoBusqueda: '',
-              };
+              if (esCapturaTiendaWeb && (matchSkuFrpOcr || matchTituloPara)) {
+                const skuWeb = matchSkuFrpOcr ? matchSkuFrpOcr[1].toUpperCase() : '';
+                const piezaWeb = matchTituloPara ? matchTituloPara[1].replace(/\s+/g, ' ').trim().toUpperCase() : '';
+                const vehWebRaw = matchTituloPara ? matchTituloPara[2].split(/\n/)[0].replace(/\s+/g, ' ').trim().toUpperCase() : '';
+                const partesVehWeb = vehWebRaw.split(/\s+/);
+                const marcaWeb = partesVehWeb[0] || '';
+                const modeloWeb = partesVehWeb.slice(1).join(' ');
+                parsed = {
+                  transcripcionAudio: '',
+                  repuestoDetectado: piezaWeb || skuWeb,
+                  codigoOemDetectado: skuWeb,
+                  patenteDetectada: '',
+                  vinDetectado: '',
+                  marcaVehiculo: marcaWeb,
+                  modeloVehiculo: modeloWeb,
+                  anioVehiculo: '',
+                  motorVehiculo: '',
+                  descripcionVisual: `Captura de tienda FácilRepuestos: ${[piezaWeb, vehWebRaw ? `para ${vehWebRaw}` : '', skuWeb ? `(${skuWeb})` : ''].filter(Boolean).join(' ')}`,
+                  textoSintetizadoBusqueda: [skuWeb, piezaWeb, marcaWeb, modeloWeb].filter(Boolean).join(' '),
+                };
+              } else {
+                const extraidoPadron = extraerDatosPadronDesdeTextoOcr(textoOcr);
+                const tieneDatosPadron = Boolean(
+                  extraidoPadron.marcaVehiculo ||
+                    extraidoPadron.modeloVehiculo ||
+                    extraidoPadron.patenteDetectada ||
+                    extraidoPadron.vinDetectado
+                );
+                const resumenOcr = tieneDatosPadron
+                  ? `Padrón / Documento: ${[
+                      extraidoPadron.marcaVehiculo,
+                      extraidoPadron.modeloVehiculo,
+                      extraidoPadron.anioVehiculo ? `año ${extraidoPadron.anioVehiculo}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}${
+                      extraidoPadron.patenteDetectada ? `, Patente ${extraidoPadron.patenteDetectada}` : ''
+                    }${extraidoPadron.motorVehiculo ? `, Motor ${extraidoPadron.motorVehiculo}` : ''}${
+                      extraidoPadron.vinDetectado ? `, Chasis/VIN ${extraidoPadron.vinDetectado}` : ''
+                    }`
+                  : textoOcr.replace(/\s+/g, ' ').slice(0, 180);
+
+                parsed = {
+                  transcripcionAudio: '',
+                  repuestoDetectado: '',
+                  codigoOemDetectado: '',
+                  patenteDetectada: extraidoPadron.patenteDetectada,
+                  vinDetectado: extraidoPadron.vinDetectado,
+                  marcaVehiculo: extraidoPadron.marcaVehiculo,
+                  modeloVehiculo: extraidoPadron.modeloVehiculo,
+                  anioVehiculo: extraidoPadron.anioVehiculo,
+                  motorVehiculo: extraidoPadron.motorVehiculo,
+                  descripcionVisual: resumenOcr,
+                  textoSintetizadoBusqueda: '',
+                };
+              }
             } else {
               // Es una foto de pieza mecánica sin texto impreso (ej. bomba de embrague instalada bajo el capot)
               const labels = (resp0.labelAnnotations || [])

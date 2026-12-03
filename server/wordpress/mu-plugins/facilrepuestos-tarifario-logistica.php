@@ -448,6 +448,10 @@ add_action('wp_head', function () {
             color: #ffffff;
         }
         .frp-coord-precompra-box {
+            display: block !important;
+            flex-direction: column !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
             background: #fffbeb;
             border: 1.5px solid #f59e0b;
             border-left: 6px solid #e94216;
@@ -459,9 +463,23 @@ add_action('wp_head', function () {
             box-shadow: 0 2px 6px rgba(233, 66, 22, 0.08);
             text-align: left;
         }
+        /* Impedir que el cuadro pre-compra aparezca dentro de tarjetas de carruseles, grillas o sliders */
+        ul.products li.product .frp-coord-precompra-box,
+        .swiper-slide .frp-coord-precompra-box,
+        .slick-slide .frp-coord-precompra-box,
+        .owl-item .frp-coord-precompra-box,
+        .e-loop-item .frp-coord-precompra-box,
+        .related.products .frp-coord-precompra-box,
+        .upsells.products .frp-coord-precompra-box,
+        .cross-sells .frp-coord-precompra-box {
+            display: none !important;
+        }
         .frp-coord-precompra-header {
-            display: flex;
-            align-items: center;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
             gap: 8px;
             font-family: 'Montserrat', sans-serif;
             font-size: 14.5px;
@@ -473,8 +491,12 @@ add_action('wp_head', function () {
         .frp-coord-precompra-icon {
             font-size: 18px;
             line-height: 1;
+            flex-shrink: 0;
         }
         .frp-coord-precompra-body {
+            display: block !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
             font-size: 13px;
             line-height: 1.55;
             color: #374151;
@@ -540,13 +562,31 @@ add_action('wp_footer', function () {
                 }
             }
 
-            // 2. Asegurar aviso antes del botón "Añadir al carrito" en ficha de producto
-            var formCart = document.querySelector('form.cart');
-            if (formCart && !document.querySelector('.frp-coord-ctx-producto')) {
-                var divP = document.createElement('div');
-                divP.innerHTML = <?php echo $aviso_prod_json; ?>;
-                if (divP.firstElementChild) {
-                    formCart.parentNode.insertBefore(divP.firstElementChild, formCart);
+            // 1.5 Limpiar cualquier cuadro pre-compra que por algún loop o widget haya caído dentro de un carrusel o tarjeta de grilla
+            var strayBoxes = document.querySelectorAll('ul.products li.product .frp-coord-precompra-box, .swiper-slide .frp-coord-precompra-box, .slick-slide .frp-coord-precompra-box, .owl-item .frp-coord-precompra-box, .e-loop-item .frp-coord-precompra-box, .related.products .frp-coord-precompra-box, .upsells.products .frp-coord-precompra-box, .cross-sells .frp-coord-precompra-box');
+            for (var s = 0; s < strayBoxes.length; s++) {
+                if (strayBoxes[s] && strayBoxes[s].parentNode) {
+                    strayBoxes[s].parentNode.removeChild(strayBoxes[s]);
+                }
+            }
+
+            // 2. Asegurar aviso antes del botón "Añadir al carrito" ÚNICAMENTE en la ficha individual de producto
+            if (document.body && document.body.classList.contains('single-product')) {
+                var formsCart = document.querySelectorAll('.summary form.cart, .elementor-add-to-cart form.cart, div.product > form.cart');
+                var mainFormCart = null;
+                for (var i = 0; i < formsCart.length; i++) {
+                    var fc = formsCart[i];
+                    if (!fc.closest('ul.products, .swiper-slide, .slick-slide, .owl-item, .e-loop-item, .related.products, .upsells.products, .cross-sells')) {
+                        mainFormCart = fc;
+                        break;
+                    }
+                }
+                if (mainFormCart && !document.querySelector('.frp-coord-ctx-producto')) {
+                    var divP = document.createElement('div');
+                    divP.innerHTML = <?php echo $aviso_prod_json; ?>;
+                    if (divP.firstElementChild) {
+                        mainFormCart.parentNode.insertBefore(divP.firstElementChild, mainFormCart);
+                    }
                 }
             }
 
@@ -585,11 +625,28 @@ add_action('wp_footer', function () {
 
 // A) En la Ficha Individual de Producto (justo antes del botón "Añadir al carrito")
 add_action('woocommerce_before_add_to_cart_form', function () {
+    // Evitar que se imprima dentro de carruseles de inicio, productos relacionados o shortcodes de catálogo
+    if (!function_exists('is_product') || !is_product()) {
+        return;
+    }
+    if (function_exists('get_queried_object_id') && get_the_ID() !== get_queried_object_id()) {
+        return;
+    }
+    if (function_exists('wc_get_loop_prop') && (wc_get_loop_prop('name') || wc_get_loop_prop('is_shortcode'))) {
+        return;
+    }
     echo frp_html_aviso_antes_de_comprar('producto');
 }, 10);
 
 // B) En la página de Tienda / Categorías / Resultados de Búsqueda de Repuestos
 add_action('woocommerce_before_shop_loop', function () {
+    // No imprimir arriba de carruseles o shortcodes insertados en la página de inicio (Home)
+    if (is_front_page() || is_home()) {
+        return;
+    }
+    if (function_exists('wc_get_loop_prop') && wc_get_loop_prop('is_shortcode')) {
+        return;
+    }
     echo frp_html_aviso_antes_de_comprar('catalogo');
 }, 12);
 

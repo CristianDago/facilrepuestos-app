@@ -322,14 +322,14 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4.B ¿El cliente responde "No ninguna", "Ninguna duda", "Todo claro" a nuestra pregunta "¿Tienes alguna duda sobre el repuesto?"?
+  // 4.B ¿El cliente responde "No ninguna", "Ninguna duda", "Todo claro", "Gracias", "Ok" a nuestra pregunta "¿Tienes alguna duda sobre el repuesto?"?
   if (
-    /^(?:no\s*,?\s*ninguna(?:\s+duda|\s+consulta)?|ninguna(?:\s+duda|\s+consulta)?|todo\s+claro|esta\s+claro|no\s*,?\s*todo\s+bien|no\s*,?\s*gracias|nada\s+mas)\b[!.?]*$/i.test(
+    /^(?:no\s*,?\s*ninguna(?:\s+duda|\s+consulta)?|ninguna(?:\s+duda|\s+consulta)?|todo\s+claro|esta\s+claro|no\s*,?\s*todo\s+bien|no\s*,?\s*gracias|nada\s+mas|gracias|muchas\s+gracias|mil\s+gracias|ok\s+gracias|ya\s+gracias|vale\s+gracias|ok|oka|okey|vale|bueno|perfecto)\b[!.?]*$/i.test(
       limpio.trim()
     )
   ) {
     return (
-      `¡Excelente! 👍 Puedes finalizar tu compra directo en el link de la tienda (**${item.urlProductoWoo}**) o indicarme a qué **comuna o ciudad** necesitas el despacho para calcularte el valor del envío ahora mismo.`
+      `¡Con mucho gusto! 👍 Queda tu link directo arriba (**${item.urlProductoWoo}**) por si decides reservarlo, o me avisas por aquí si necesitas calcular el envío a tu comuna.`
     );
   }
 

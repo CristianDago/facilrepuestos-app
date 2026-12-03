@@ -43,7 +43,7 @@ export function fusionarPedidoAdicionalEnCarrito({
   }
 
   // Extraer la palabra clave principal de la pieza desde el nombre oficial del producto
-  // para distinguir si pide OTRA pieza distinta vs si está corrigiendo el modelo/año/variante de la MISMA pieza (ej. SET PIOLA vs PIOLA)
+  // para distinguir si pide OTRA pieza distinta vs si está corrigiendo el modelo/año/variante de la MISMA pieza (ej. SET PIOLA vs PIOLA, o BOMBA EMBRAGUE vs BOMBA FRENO)
   const extraerFamiliaPieza = (item = {}) => {
     const base = String(item.nombre || item.subConsultaResumen || '')
       .toUpperCase()
@@ -53,6 +53,11 @@ export function fusionarPedidoAdicionalEnCarrito({
       .split(/\s+PARA\s+/i)[0]
       .trim();
     return base.split(/\s+/).slice(0, 2).join(' ');
+  };
+
+  const extraerSustantivoBasePieza = (item = {}) => {
+    const fam = extraerFamiliaPieza(item);
+    return fam.split(/\s+/)[0] || '';
   };
 
   const skusPrevios = new Set(prev.map((p) => p.skuPublicoFrp));
@@ -70,16 +75,43 @@ export function fusionarPedidoAdicionalEnCarrito({
   }
 
   const familiasPrevias = new Set(prev.map((p) => extraerFamiliaPieza(p)).filter(Boolean));
+  const sustantivosPrevios = new Set(prev.map((p) => extraerSustantivoBasePieza(p)).filter(Boolean));
   const sonSkusDistintos = nuevos.some((n) => !skusPrevios.has(n.skuPublicoFrp));
   const sonFamiliasPiezaDistintas = nuevos.some((n) => {
     const fam = extraerFamiliaPieza(n);
     return fam && !familiasPrevias.has(fam);
   });
+  const comparteSustantivoBase = nuevos.every((n) => {
+    const sust = extraerSustantivoBasePieza(n);
+    return sust && sustantivosPrevios.has(sust);
+  });
+
+  // Verificar si el cliente está repitiendo/aclarando la misma consulta del turno anterior (ej. "kit bomba de frenos" -> "Bomba de frenos")
+  const tokensConsultasPrevias = new Set(
+    prev
+      .flatMap((p) => String(p.subConsultaResumen || '').toUpperCase().split(/\s+/))
+      .filter((t) => t.length >= 4)
+  );
+  const esRepeticionOAclaracionDeConsultaPrevia =
+    tokensConsultasPrevias.size > 0 &&
+    nuevos.every((n) => {
+      const toksNuevo = String(n.subConsultaResumen || '')
+        .toUpperCase()
+        .split(/\s+/)
+        .filter((t) => t.length >= 4);
+      return toksNuevo.length > 0 && toksNuevo.every((t) => tokensConsultasPrevias.has(t));
+    });
 
   // Solo fusionar como pedido adicional si el cliente usó conectores de adición ("además", "también", "agrégale")
-  // o si efectivamente está pidiendo una familia de pieza distinta a la que ya tenía en el carrito.
-  // Si volvió a buscar la misma pieza (ej. corrigiendo que su auto es Changan S100 1.0), reemplaza la pieza anterior.
-  if (!mencionaAdicionalExplicito && (!sonSkusDistintos || !sonFamiliasPiezaDistintas)) {
+  // o si efectivamente está pidiendo una familia/sustantivo de pieza distinta a la que ya tenía en el carrito.
+  // Si volvió a buscar la misma pieza o corrigió el subtipo (ej. pidió "Bomba de frenos" tras recibir "Bomba embrague"), reemplaza la pieza anterior.
+  if (
+    !mencionaAdicionalExplicito &&
+    (!sonSkusDistintos ||
+      !sonFamiliasPiezaDistintas ||
+      comparteSustantivoBase ||
+      esRepeticionOAclaracionDeConsultaPrevia)
+  ) {
     return {
       esPedidoAdicional: false,
       carritoConsolidado: nuevos.map((c) => ({ ...c, cantidad: c.cantidad || 1 })),

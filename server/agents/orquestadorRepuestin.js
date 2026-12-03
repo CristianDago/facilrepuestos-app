@@ -101,9 +101,19 @@ export function redactarCotizacionOrquestada({
     }
   }
 
+  const pidioKitDePiezaCompleta = itemsMostrar.some(
+    (c) =>
+      /\bKIT\b/i.test(String(c.subConsultaResumen || '')) &&
+      /\b(BOMBA|CALIPER|CREMALLERA|CILINDRO)\b/i.test(String(c.subConsultaResumen || '')) &&
+      !/\bKIT\b/i.test(String(c.nombre || ''))
+  );
+  const notaKitCompleta = pidioKitDePiezaCompleta
+    ? `\n_(Nota: No trabajamos el kit de reparación interno suelto, pero sí tenemos disponible la **pieza completa nueva** llegar e instalar)_`
+    : '';
+
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
-    : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:`;
+    : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
   const preguntaFinal =
     `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;

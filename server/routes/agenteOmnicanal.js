@@ -941,6 +941,29 @@ const STOPWORDS_BUSQUEDA = new Set([
   'CIUDAD',
   'HACIA',
   'HASTA',
+  'INDICAR',
+  'INDICA',
+  'INDICAME',
+  'DECIR',
+  'DECIRME',
+  'DIGAME',
+  'COMENTAR',
+  'CONFIRMAR',
+  'CONSULTAR',
+  'AVERIGUAR',
+  'TENDRA',
+  'TENDRAS',
+  'TENDRAN',
+  'TIENE',
+  'TIENES',
+  'TIENEN',
+  'VENDE',
+  'VENDEN',
+  'MANEJA',
+  'MANEJAN',
+  'NECESITO',
+  'BUSCO',
+  'COTIZAR',
 ]);
 
 /**
@@ -971,8 +994,8 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bSC15\b/gi, 'CS15'],
     [/\bTIGGO2\b/gi, 'TIGGO 2'],
     [/\bTIGGO3\b/gi, 'TIGGO 3'],
-    // Piezas con errores fonéticos reales en los chats
-    [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE)\b/gi, 'EMBRAGUE'],
+    // Piezas con errores fonéticos reales en los chats y plurales compuestos
+    [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/gi, 'EMBRAGUE'],
     [/\b(FUJIAS|BUJIQS|BUGIAS|BUJIAS)\b/gi, 'BUJIA'],
     [/\bBOCO\b/gi, 'OPTICO FOCO'],
     [/\bMASAS?\s+(DELANTERAS?|TRASERAS?|RUEDAS?)\b/gi, 'MAZA $1'],
@@ -997,7 +1020,21 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bTERMINALES\b/gi, 'TERMINAL'],
     [/\bAXIALES\b/gi, 'AXIAL'],
     [/\bAMORTIGUADORES\b/gi, 'AMORTIGUADOR'],
-    [/\bPASTILLA\s+DE\s+FRENOS?\b/gi, 'PASTILLAS DE FRENO'],
+    [/\bPASTILLAS?\s+(?:DE\s+)?FRENOS?\b/gi, 'PASTILLAS DE FRENO'],
+    [/\bBOMBAS?\s+(?:DE\s+)?FRENOS?\b/gi, 'BOMBA FRENO'],
+    [/\bBOMBAS?\s+(?:DE\s+)?EMBRAGUES?\b/gi, 'BOMBA EMBRAGUE'],
+    [/\bBOMBAS?\s+(?:DE\s+)?AGUAS?\b/gi, 'BOMBA AGUA'],
+    [/\bBOMBAS?\s+(?:DE\s+)?ACEITES?\b/gi, 'BOMBA ACEITE'],
+    [/\bBOMBAS?\s+(?:DE\s+)?(?:BENCINA|COMBUSTIBLE|GASOLINA)\b/gi, 'BOMBA BENCINA'],
+    [/\bBOMBAS?\s+(?:DE\s+)?DIRECCI[OÓ]N(?:\s+HIDR[AÁ]ULICA)?\b/gi, 'BOMBA DIRECCION HIDRAULICA'],
+    [/\bBOMBIN(?:ES)?\s+(?:DE\s+)?FRENOS?\b/gi, 'BOMBIN FRENO'],
+    [/\bBOMBIN(?:ES)?\s+(?:DE\s+)?EMBRAGUES?\b/gi, 'BOMBIN EMBRAGUE'],
+    [/\bDISCOS?\s+(?:DE\s+)?FRENOS?\b/gi, 'DISCO FRENO'],
+    [/\bTAMBORES?\s+(?:DE\s+)?FRENOS?\b/gi, 'TAMBOR FRENO'],
+    [/\bBALATAS?\s+(?:DE\s+)?FRENOS?\b/gi, 'BALATA FRENO'],
+    [/\bPIOLAS?\s+(?:DE\s+)?FRENOS?\b/gi, 'PIOLA FRENO'],
+    [/\bPIOLAS?\s+(?:DE\s+)?EMBRAGUES?\b/gi, 'PIOLA EMBRAGUE'],
+    [/\bPIOLAS?\s+(?:DE\s+)?(?:CAMBIOS?|SELECTORA)\b/gi, 'PIOLA CAMBIO'],
   ];
 
   for (const [regex, reemplazo] of reemplazos) {
@@ -3029,6 +3066,97 @@ export async function ejecutarCascadaAgenteOmnicanal({
           }
         }
 
+        // ─── FILTRO ESTRICTO DE SUBSISTEMA PARA PIEZAS COMPUESTAS (EVITA OFRECER BOMBA EMBRAGUE/AGUA SI PIDE BOMBA FRENO) ───
+        const subQueryStr = sub.tokensRepuesto.join(' ');
+        const SUBSISTEMAS_EXCLUSIVOS = [
+          {
+            cabeza: /\b(BOMBA|BOMBIN|CILINDRO)\b/,
+            subtipos: [
+              /\b(FRENOS?|SERVOFRENO)\b/,
+              /\bEMBRAGUES?\b/,
+              /\b(AGUAS?|REFRIGERANTE)\b/,
+              /\bACEITES?\b/,
+              /\b(BENCINA|COMBUSTIBLE|GASOLINA|PETROLEO|DIESEL)\b/,
+              /\b(DIRECCION|HIDRAULIC[OA])\b/,
+            ],
+          },
+          {
+            cabeza: /\bFILTROS?\b/,
+            subtipos: [
+              /\bACEITES?\b/,
+              /\b(CABINA|POLEN|HABITACULO|ACONDICIONADO)\b/,
+              /\bAIRE\b/,
+              /\b(COMBUSTIBLE|BENCINA|PETROLEO|DIESEL|DECANTADOR)\b/,
+              /\b(CAJA|TRANSMISION|ATF)\b/,
+            ],
+          },
+          {
+            cabeza: /\b(SENSOR|SENSORES|SONDA|BULBO)\b/,
+            subtipos: [
+              /\b(OXIGENO|LAMBDA)\b/,
+              /\bABS\b/,
+              /\b(TEMPERATURA|AGUA)\b/,
+              /\b(CIGUENAL|CKP)\b/,
+              /\b(LEVAS?|CMP)\b/,
+              /\b(RETROCESO|REVERSA)\b/,
+              /\bVELOCIDAD\b/,
+              /\b(MAP|MAF|FLUJO|FLUJOMETRO)\b/,
+              /\bTPS\b/,
+              /\bPRESION\b/,
+            ],
+          },
+          {
+            cabeza: /\bSOPORTES?\b/,
+            subtipos: [
+              /\bMOTOR\b/,
+              /\b(CAJA|TRANSMISION)\b/,
+              /\b(PARACHOQUES?|MENSULA)\b/,
+              /\bRADIADOR\b/,
+              /\b(AMORTIGUADOR|CAZOLETA)\b/,
+              /\bCARDAN\b/,
+              /\bESCAPE\b/,
+            ],
+          },
+          {
+            cabeza: /\bDISCOS?\b/,
+            subtipos: [/\bFRENOS?\b/, /\bEMBRAGUES?\b/],
+          },
+          {
+            cabeza: /\bPIOLAS?\b/,
+            subtipos: [
+              /\bFRENOS?\b/,
+              /\bEMBRAGUES?\b/,
+              /\b(CAMBIOS?|SELECTORA)\b/,
+              /\bACELERADOR\b/,
+              /\bCAPOT\b/,
+              /\b(PUERTA|MANILLA)\b/,
+              /\b(PORTALON|MALETERO)\b/,
+            ],
+          },
+          {
+            cabeza: /\bCORREAS?\b/,
+            subtipos: [
+              /\bDISTRIBUCION\b/,
+              /\b(ALTERNADOR|ACCESORIOS?|MULTICANAL|PK)\b/,
+              /\bDIRECCION\b/,
+            ],
+          },
+        ];
+
+        for (const reglaSub of SUBSISTEMAS_EXCLUSIVOS) {
+          if (reglaSub.cabeza.test(subQueryStr)) {
+            const subtipoPedido = reglaSub.subtipos.find((rx) => rx.test(subQueryStr));
+            if (subtipoPedido) {
+              if (subtipoPedido.test(nombreItemNorm)) {
+                scoreRepuesto += 8;
+              } else {
+                // El cliente especificó el subsistema (ej. "BOMBA DE FRENOS") y este producto NO es de ese subsistema (ej. es "BOMBA EMBRAGUE" o "BOMBA AGUA")
+                return { item, scoreRepuesto: -30, scoreVehiculo: 0, scoreTotal: -30 };
+              }
+            }
+          }
+        }
+
         const codigosEquivalentesStr = Array.isArray(item.equivalencias)
           ? item.equivalencias.map((e) => `${e.fabricante || ''} ${e.codigo || ''}`).join(' ')
           : '';
@@ -3060,9 +3188,21 @@ export async function ejecutarCascadaAgenteOmnicanal({
           .replace(/[\u0300-\u036f]/g, '');
 
         for (const tok of sub.tokensRepuesto) {
-          if (nombreItemNorm.includes(tok)) {
+          const tokSingular =
+            tok.endsWith('ES') && tok.length > 4
+              ? tok.slice(0, -2)
+              : tok.endsWith('S') && tok.length > 3
+              ? tok.slice(0, -1)
+              : tok;
+          if (
+            nombreItemNorm.includes(tok) ||
+            (tokSingular !== tok && nombreItemNorm.includes(tokSingular))
+          ) {
             scoreRepuesto += 5;
-          } else if (textoItem.includes(tok)) {
+          } else if (
+            tok !== 'KIT' &&
+            (textoItem.includes(tok) || (tokSingular !== tok && textoItem.includes(tokSingular)))
+          ) {
             scoreRepuesto += 3;
           }
         }
@@ -5494,10 +5634,15 @@ export async function manejarWebhookPostMeta(req, res) {
         : []
       : sesion.mensajes || [];
     const idxPrev = mensajesExistentes.findIndex((m) => m.id === msgCliente.id);
-    const mensajesConEntrante =
-      idxPrev >= 0
-        ? mensajesExistentes.map((m, i) => (i === idxPrev ? { ...m, ...msgCliente } : m))
-        : [...mensajesExistentes, msgCliente];
+    if (idxPrev >= 0) {
+      return res.status(200).json({
+        received: true,
+        duplicateInFirestore: true,
+        wamid: msgCliente.id,
+        sesionId: sesionDocId,
+      });
+    }
+    const mensajesConEntrante = [...mensajesExistentes, msgCliente];
     await docRef.set(
       {
         estado: 'activa',
@@ -5654,6 +5799,32 @@ export async function manejarWebhookPostMeta(req, res) {
           lecturaImagenIa: ultimaLecturaImagenIa,
         });
 
+    // Re-leer mensajes actuales desde Firestore justo después de ejecutar la cascada para no pisar burbujas concurrentes
+    const snapPostCascada = await docRef.get().catch(() => null);
+    const mensajesBasePost = snapPostCascada?.exists
+      ? Array.isArray(snapPostCascada.data()?.mensajes)
+        ? snapPostCascada.data().mensajes
+        : sesionFresca.mensajes || []
+      : sesionFresca.mensajes || [];
+
+    const ultMsgEnSesion = mensajesBasePost[mensajesBasePost.length - 1] || null;
+    const msDesdeUltAgente =
+      ultMsgEnSesion?.autor === 'agente_ia' && ultMsgEnSesion?.creadoEn
+        ? Date.now() - (Date.parse(ultMsgEnSesion.creadoEn) || 0)
+        : Infinity;
+
+    // Evitar enviar un segundo mensaje redundante "Tengo en pantalla tu cotización de..." pocos segundos después de haber enviado la cotización
+    if (
+      msDesdeUltAgente < 15000 &&
+      /^Tengo en pantalla tu cotizaci[oó]n de/i.test(String(resultadoCascada.respuestaTexto || ''))
+    ) {
+      return res.status(200).json({
+        received: true,
+        suppressedRedundantFollowup: true,
+        sesionId: sesionDocId,
+      });
+    }
+
     const msgAgente = {
       id: `msg-ia-${Date.now() + 1}`,
       autor: 'agente_ia',
@@ -5663,7 +5834,7 @@ export async function manejarWebhookPostMeta(req, res) {
       mensajesAgrupadosCount: mensajesRafaga.length,
     };
 
-    const mensajesActualizados = [...(sesionFresca.mensajes || []), msgAgente];
+    const mensajesActualizados = [...mensajesBasePost, msgAgente];
     const vehiculoContexto = resultadoCascada.reiniciarVehiculo
       ? null
       : resultadoCascada.vehiculoDetectado || sesionFresca.vehiculoContexto || null;

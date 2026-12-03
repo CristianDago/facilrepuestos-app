@@ -2890,9 +2890,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
     clasificacion.repuestoCombinado?.textoOriginal ||
     clasificacion.repuestoCombinado?.resumenRepuesto ||
     '';
-  const textoBusquedaEfectivo = textoRepuestoPrevio
-    ? normalizarTextoAutomotriz(`${textoRepuestoPrevio} ${textoCombinado}`)
-    : textoCombinado;
+  const textoBusquedaEfectivo =
+    clasificacion.forzarEscalamientoSobreCotizado &&
+    itemCotizadoEnPantalla &&
+    !contieneRepuestoRealOCodigo(textoBruto, infoRepuestoActual.tokensRepuesto)
+      ? formatearNombreProductoParaVehiculoCliente(itemCotizadoEnPantalla.nombre)
+      : textoRepuestoPrevio
+      ? normalizarTextoAutomotriz(`${textoRepuestoPrevio} ${textoCombinado}`)
+      : textoCombinado;
 
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
   const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo);
@@ -3503,7 +3508,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     carritoPrevio: carritoActual,
     nuevosCandidatos: candidatosEncontradosGlobal,
   });
-  if (candidatosEncontradosGlobal.length > 0) {
+  if (candidatosEncontradosGlobal.length > 0 && !clasificacion.forzarEscalamientoSobreCotizado) {
     carritoActual = fusionAgente6.carritoConsolidado;
   }
 
@@ -3553,7 +3558,12 @@ export async function ejecutarCascadaAgenteOmnicanal({
   //   2. Si el producto es de otro proveedor con Portal ERP -> se carga en el Portal ERP de ese proveedor (`tipoDestino = 'proveedor_local'`, `proveedorId`).
   //   3. Si es una cotización de un tercero por WSP de la Mesa de Abastecimiento -> se traspasa el escalamiento por WhatsApp desde el +56950960294 a esos números específicos.
   if (accionTomada === 'escalamiento_experto') {
-    const mejorCandidato = candidatosEncontradosGlobal[0] || carritoActual[0] || null;
+    const mejorCandidato =
+      (clasificacion.forzarEscalamientoSobreCotizado && itemCotizadoEnPantalla) ||
+      candidatosEncontradosGlobal[0] ||
+      carritoActual[carritoActual.length - 1] ||
+      carritoActual[0] ||
+      null;
     const rutaEscalamiento = resolverRutaEscalamientoAgente2({
       mejorCandidato,
       solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],

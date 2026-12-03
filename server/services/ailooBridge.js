@@ -305,8 +305,21 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
         const chatUrl =
           process.env.SOLUPARTS_CHAT_BRIDGE_URL ||
           'https://soluparts-chat-659398845854.southamerica-west1.run.app/chat';
+
+        if (esPreguntaTecnicaConSku) {
+          // Paso 1: Cargar el SKU en la sesión de soluparts-chat para que fije `producto_id` y `sku`
+          await fetch(chatUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sesion: bqRow.sesion,
+              texto: `Cotizar ${escalamiento.candidatoNombre || 'repuesto'} SKU ${skuNativoProveedor} para ${vehResumen || 'mi vehículo'}`.slice(0, 350),
+            }),
+          }).catch(() => null);
+        }
+
         const promptEscalar = esPreguntaTecnicaConSku
-          ? `Sobre el repuesto SKU ${skuNativoProveedor} (${escalamiento.candidatoNombre || 'repuesto'} para ${vehResumen || 'el vehículo'}): necesito confirmar con el equipo técnico en bodega: ${motivoLimpio || mensajeLimpio}.`
+          ? `Sobre ese SKU ${skuNativoProveedor}, necesito confirmar un dato técnico físico en bodega que no sale en la ficha (${mensajeLimpio || motivoLimpio}): ¿cuántos pernos, pines o medida exacta tiene físicamente en bodega para confirmar que sea la misma pieza que necesito? Por favor escalar a mostrador.`
           : `Busco ${escalamiento.candidatoNombre || mensajeLimpio || 'repuesto'} para ${vehResumen || 'mi vehículo'}, ¿me puedes confirmar con el equipo técnico si consiguen stock?`;
 
         const rChat = await fetch(chatUrl, {

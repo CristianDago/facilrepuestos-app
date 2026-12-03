@@ -1255,15 +1255,15 @@ function detectarDudaTecnicaEscalamiento(texto = '', tieneFotoMuestra = false, c
     }
   }
 
-  // 2. Si el cliente advierte que la foto publicada no coincide con su muestra o pide verificar físicamente la pieza en bodega
+  // 2. Si el cliente advierte que la foto publicada no coincide con su muestra o pide verificar/confirmar físicamente que sea la misma pieza que necesita
   if (
-    /\b(REVISA\s+QUE\s+ES|LA\s+QUE\s+TE\s+MANDE\s+ES|EN\s+LA\s+FOTO\s+SE\s+VE|NO\s+SE\s+PARECE|ES\s+DISTINT[OA]\s+A\s+LA\s+FOTO|CONFIRMAME\s+EN\s+BODEGA|VALIDAR\s+EN\s+BODEGA|MEDIR\s+EN\s+BODEGA)\b/.test(
+    /\b(REVISA\s+QUE\s+ES|LA\s+QUE\s+TE\s+MANDE\s+ES|EN\s+LA\s+FOTO\s+SE\s+VE|NO\s+SE\s+PARECE|ES\s+DISTINT[OA]\s+A\s+LA\s+FOTO|CONFIRMAME\s+EN\s+BODEGA|VALIDAR\s+EN\s+BODEGA|MEDIR\s+EN\s+BODEGA|CONFIRMAR\s+(?:QUE\s+SEA|SI\s+ES)\s+(?:LA\s+MISMA|EL\s+MISMO|IGUAL|EXACTAMENTE)|ASEGURAR(?:ME)?\s+(?:QUE\s+SEA|DE\s+QUE\s+SEA)\s+(?:LA\s+MISMA|EL\s+MISMO|IGUAL)|VERIFICAR\s+(?:QUE\s+SEA|SI\s+ES)\s+(?:LA\s+MISMA|EL\s+MISMO|IGUAL)|VALIDAR\s+(?:QUE\s+SEA|SI\s+ES)\s+(?:LA\s+MISMA|EL\s+MISMO|IGUAL)|QUIERO\s+CONFIRMAR\s+QUE\s+SEA|MISMA\s+PIEZA\s+QUE\s+NECESITO|MISMO\s+REPUESTO\s+QUE\s+NECESITO|SEA\s+LA\s+MISMA\s+PIEZA|SEA\s+EL\s+MISMO\s+REPUESTO|COMPARAR\s+CON\s+(?:LA\s+MIA|MI\s+MUESTRA|LA\s+FOTO))\b/.test(
       t
     )
   ) {
     return {
       requiereValidacionExperta: true,
-      motivo: `Cliente reporta diferencia visual/técnica entre su muestra y la publicación: "${texto.slice(0, 160)}"`,
+      motivo: `Cliente solicita confirmar en mostrador/bodega que la pieza publicada (${nombreCandidato || 'repuesto'}) sea exactamente la misma que necesita: "${texto.slice(0, 160)}"`,
     };
   }
 
@@ -1598,9 +1598,15 @@ async function verificarRespuestasEnVivoDeProveedores(sesion) {
       if (snap.exists) {
         let data = snap.data();
 
+        const ticketRefEfectivo = data.ticketRef || escInfo.ticketRef || '';
+        const esDestinoSoluparts =
+          data.nodoAilooId === 'soluparts' ||
+          data.tipoDestino === 'nodo_ailoo' ||
+          String(data.datasetDestino || escInfo.destino || '').toLowerCase().includes('soluparts');
+
         // Si sigue pendiente en nuestro Firestore y pertenece a un nodo Ailoo (ej. Soluparts),
-        // consultamos en vivo la tabla `soluparts.escalamientos` de BigQuery por si ya respondieron en portal.soluparts.cl/escalamiento
-        if (data.estado !== 'respondido' && data.ticketRef && (data.nodoAilooId || data.tipoDestino === 'nodo_ailoo')) {
+        // consultamos en vivo la tabla `soluparts.escalamiento` de BigQuery por si ya respondieron en portal.soluparts.cl/escalamiento
+        if (data.estado !== 'respondido' && ticketRefEfectivo && esDestinoSoluparts) {
           try {
             const bqRes = await consultarRespuestasEscalamientosEnBigQuery(
               {
@@ -1609,9 +1615,9 @@ async function verificarRespuestasEnVivoDeProveedores(sesion) {
                 datasetId: 'soluparts',
                 tablaEscalamientos: 'escalamientos',
               },
-              [data.ticketRef]
+              [ticketRefEfectivo]
             );
-            const matchBq = bqRes?.respuestasPorTicket?.get(String(data.ticketRef).toUpperCase());
+            const matchBq = bqRes?.respuestasPorTicket?.get(String(ticketRefEfectivo).toUpperCase());
             if (matchBq && matchBq.respuestaMostrador) {
               const costoBruto = Number(data.costoBrutoProveedor) || 34500;
               const margen = Number(data.margenPorcentajeAplicado) || 30;
@@ -2477,7 +2483,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   });
 
   // Si el cliente tiene un producto cotizado en pantalla y plantea una discrepancia o duda física específica
-  // que requiere verificar la pieza en bodega/mostrador (ej. "revisa que es de 3 pernos", "la que te mande es de 4 pernos", "cuántos pernos/estrías/pines tiene"),
+  // que requiere verificar la pieza en bodega/mostrador (ej. "revisa que es de 3 pernos", "la que te mande es de 4 pernos", "si quiero confirmar que sea la misma pieza que necesito"),
   // pasarlo al motor de escalamiento experto (Paso 4 -> Rama B) sobre el producto cotizado.
   const itemCotizadoEnPantalla = carritoActual[carritoActual.length - 1] || null;
   const dudaSobreProductoCotizado = itemCotizadoEnPantalla
@@ -2487,20 +2493,60 @@ export async function ejecutarCascadaAgenteOmnicanal({
     clasificacion.tipo === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' &&
     Boolean(itemCotizadoEnPantalla) &&
     dudaSobreProductoCotizado.requiereValidacionExperta &&
-    !/\b(LE\s+SIRVE|LE\s+HACE|CALZA|COMPATIBLE)\b/i.test(textoBruto);
+    (!/\b(LE\s+SIRVE|LE\s+HACE|CALZA|COMPATIBLE)\b/i.test(textoBruto) ||
+      /\b(CONFIRMAR|MISMA\s+PIEZA|MISMO\s+REPUESTO|IGUAL|PERNOS?|PINES?|ESTRIAS?|DIENTES?|MM|MUESTRA|BODEGA|FOTO)\b/i.test(
+        textoBruto
+      ));
 
   if (esDudaFisicaEscalableSobreCotizado) {
     clasificacion.tipo = 'BUSQUEDA_CATALOGO';
     clasificacion.forzarEscalamientoSobreCotizado = true;
   }
 
-  if (clasificacion.tipo === 'BUSQUEDA_CATALOGO' && minutosInactivoActual >= 360) {
+  if (
+    clasificacion.tipo === 'BUSQUEDA_CATALOGO' &&
+    !clasificacion.forzarEscalamientoSobreCotizado &&
+    minutosInactivoActual >= 360
+  ) {
     carritoActual = [];
   }
 
   const sufijoCompraPausada = compraFuePausada
     ? '\n\n_(Tu compra quedó en pausa — escribe **COMPRAR** cuando quieras retomarla)_'
     : '';
+
+  // Si mientras tanto el mostrador de Soluparts o un proveedor WSP ya respondió un escalamiento abierto de la sesión
+  // y el cliente escribe cualquier mensaje de retoma/pregunta ("Hola?", "si quiero confirmar..."), entregar de inmediato la respuesta experta.
+  if (respuestasVivas.length > 0 && clasificacion.tipo !== 'BUSQUEDA_CATALOGO' && modoForzado === 'auto') {
+    const detalleRespuestas = respuestasVivas.map((r) => {
+      const nomLimpio = formatearNombreProductoParaVehiculoCliente(r.repuesto);
+      return `• **${nomLimpio}** (\`${r.skuPublicoFrp}\`) — **$${r.precioVentaConIva.toLocaleString(
+        'es-CL'
+      )} IVA inc.**\n  💬 **Respuesta de Mostrador / Bodega:** ${r.explicacion}`;
+    });
+    return {
+      vehiculoDetectado: vehiculo,
+      carritoCotizado: carritoActual,
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      escalamientosAbiertos: [],
+      solicitudesWspAbiertas: [],
+      respuestaTexto:
+        `🔔 **¡Ya nos respondieron desde mostrador / bodega sobre tu consulta técnica!**\n\n` +
+        `${detalleRespuestas.join('\n\n')}\n\n` +
+        `Cuéntame si con esa confirmación te sirve la pieza o si necesitas que busquemos la otra variante para tu vehículo.`,
+      trazaCascada: {
+        accionTomada: 'respuesta_proveedor_en_vivo',
+        intencionConversacional: clasificacion.tipo,
+        vehiculoDetectado: vehiculo,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: carritoActual,
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
+  }
 
   if (clasificacion.tipo !== 'BUSQUEDA_CATALOGO' && modoForzado === 'auto') {
     const ctxHora = obtenerContextoHoraChile();
@@ -3389,7 +3435,12 @@ export async function ejecutarCascadaAgenteOmnicanal({
   }
 
   const principalSub = subConsultas[0];
-  const resumenRepuesto = principalSub.resumenRepuesto;
+  const resumenRepuesto =
+    clasificacion.forzarEscalamientoSobreCotizado &&
+    itemCotizadoEnPantalla &&
+    !contieneRepuestoRealOCodigo(textoBruto, principalSub.tokensRepuesto)
+      ? formatearNombreProductoParaVehiculoCliente(itemCotizadoEnPantalla.nombre)
+      : principalSub.resumenRepuesto;
   const categoria = principalSub.categoria;
 
   // ─── PASO 4: EVALUACIÓN DE LA CASCADA (SOPORTA STOCK PARCIAL MULTI-ÍTEM) ──
@@ -3508,12 +3559,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
       solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
     });
 
-    // Deduplicación anti-spam (Mejora C25/C36 Luna): si ya existe un escalamiento abierto en la sesión para el mismo repuesto/vehículo, reutilizarlo
-    const existente = (sesion.escalamientosAbiertos || []).find(
-      (e) =>
-        e.resumenRepuesto === resumenRepuesto &&
-        (e.patente || '') === (vehiculo?.patente || '')
-    );
+    // Deduplicación anti-spam (Mejora C25/C36 Luna): si ya existe un escalamiento abierto en la sesión para el mismo repuesto/vehículo
+    // y no es un nuevo requerimiento de confirmación explícita ni ya fue respondido, reutilizarlo
+    const existente =
+      !clasificacion.forzarEscalamientoSobreCotizado && respuestasVivas.length === 0
+        ? (sesion.escalamientosAbiertos || []).find(
+            (e) =>
+              e.resumenRepuesto === resumenRepuesto &&
+              (e.patente || '') === (vehiculo?.patente || '')
+          )
+        : null;
 
     if (existente) {
       escalamientoCreado = existente;

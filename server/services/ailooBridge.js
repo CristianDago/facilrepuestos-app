@@ -199,13 +199,17 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
     respondido_en: null,
   };
 
+  let ultimoErrorBq = null;
   if (process.env.AILOO_BQ_LIVE === 'true') {
+    const auth = new google.auth.GoogleAuth({
+      scopes: ['https://www.googleapis.com/auth/bigquery', 'https://www.googleapis.com/auth/cloud-platform'],
+    });
+    const bigquery = google.bigquery({ version: 'v2', auth });
+    const bqJobProjectId = process.env.FIREBASE_PROJECT_ID || 'facilrepuestos-prod';
+
+    // Intento 1: Streaming insert directo con tabledata.insertAll
     try {
-      const auth = new google.auth.GoogleAuth({
-        scopes: ['https://www.googleapis.com/auth/bigquery', 'https://www.googleapis.com/auth/cloud-platform'],
-      });
-      const bigquery = google.bigquery({ version: 'v2', auth });
-      await bigquery.tabledata.insertAll({
+      const insRes = await bigquery.tabledata.insertAll({
         projectId,
         datasetId,
         tableId,
@@ -213,14 +217,48 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
           rows: [{ insertId: bqRow.id, json: bqRow }],
         },
       });
+      const insErrs = insRes?.data?.insertErrors;
+      if (!Array.isArray(insErrs) || insErrs.length === 0) {
+        return {
+          federated: true,
+          mode: 'bigquery_live',
+          targetTable,
+          bqRow,
+        };
+      }
+      ultimoErrorBq = JSON.stringify(insErrs[0]?.errors || insErrs);
+    } catch (err) {
+      ultimoErrorBq = err.message;
+    }
+
+    // Intento 2: DML INSERT INTO facturando el job en facilrepuestos-prod (southamerica-west1)
+    try {
+      const escSql = (val) =>
+        val === null || val === undefined ? 'NULL' : `'${String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+      const dmlQuery = `
+        INSERT INTO \`${targetTable}\`
+          (id, session_id, canal, telefono, mensaje_cliente, motivo, respuesta_agente, contexto, estado, respuesta_mostrador, respondido_por, creado_en, respondido_en)
+        VALUES
+          (${escSql(bqRow.id)}, ${escSql(bqRow.session_id)}, ${escSql(bqRow.canal)}, ${escSql(bqRow.telefono)}, ${escSql(bqRow.mensaje_cliente)}, ${escSql(bqRow.motivo)}, ${escSql(bqRow.respuesta_agente)}, ${escSql(bqRow.contexto)}, ${escSql(bqRow.estado)}, NULL, NULL, TIMESTAMP(${escSql(bqRow.creado_en)}), NULL)
+      `;
+      await bigquery.jobs.query({
+        projectId: bqJobProjectId,
+        requestBody: {
+          query: dmlQuery,
+          useLegacySql: false,
+          location: 'southamerica-west1',
+          timeoutMs: 15000,
+        },
+      });
       return {
         federated: true,
-        mode: 'bigquery_live',
+        mode: 'bigquery_live_dml',
         targetTable,
         bqRow,
       };
-    } catch (err) {
-      console.warn(`[AilooBridge] Fallback a simulación local al insertar en ${targetTable}:`, err.message);
+    } catch (err2) {
+      ultimoErrorBq = `${ultimoErrorBq || ''} | DML: ${err2.message}`;
+      console.warn(`[AilooBridge] Fallback a simulación local al insertar en ${targetTable}:`, ultimoErrorBq);
     }
   }
 
@@ -229,6 +267,7 @@ export async function despacharEscalamientoANodoAiloo(nodo, escalamiento) {
     mode: 'local_federated_bridge',
     targetTable,
     bqRow,
+    ...(ultimoErrorBq ? { errorDetalle: ultimoErrorBq } : {}),
   };
 }
 

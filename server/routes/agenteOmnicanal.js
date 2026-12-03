@@ -755,8 +755,13 @@ const MODELOS_A_MARCA = {
   H6: 'HAVAL',
   JOLION: 'HAVAL',
   VIGUS: 'JMC',
+  X55: 'BAIC',
+  X65: 'BAIC',
   X35: 'BAIC',
   X25: 'BAIC',
+  BJ40: 'BAIC',
+  EU5: 'BAIC',
+  M20: 'BAIC',
   '580': 'DFSK',
   K07: 'DFSK',
   K17: 'DFSK',
@@ -1173,12 +1178,45 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
  * Detecta si la consulta del cliente contiene una duda técnica de calce/medida/compatibilidad
  * o adjunta muestra que amerita escalar al experto del proveedor (Etapa 1).
  */
-function detectarDudaTecnicaEscalamiento(texto = '', tieneFotoMuestra = false) {
+function detectarDudaTecnicaEscalamiento(texto = '', tieneFotoMuestra = false, candidatoActual = null) {
   const t = String(texto || '').toUpperCase();
+  const nombreCandidato = String(candidatoActual?.nombre || '').toUpperCase();
+
+  // 1. Si el cliente especifica cantidad de pernos, hoyos, pines, estrías, dientes u orejas (ej. "es de 4 pernos", "revisa que es de 3 pernos", "la que te mande es de 4 pernos")
+  const matchSpecFisica = t.match(
+    /\b(\d+\s*(?:PERNOS?|HOYOS?|PINES?|VIAS?|ENCHUFES?|CONECTORES?|DIENTES?|ESTRIAS?|ESTR[IÍ]AS?|OREJAS?))\b/
+  );
+  if (matchSpecFisica) {
+    const specPedida = matchSpecFisica[1].replace(/\s+/g, ' ').trim();
+    // Si el cliente cuestiona la foto/publicación o si el candidato no confirma explícitamente esa especificación en su título -> Escalar a mostrador!
+    const cuestionaDiferencia =
+      /\b(REVISA|PERO|LA\s+QUE\s+TE\s+MANDE|LA\s+MIA|EL\s+MIO|EN\s+LA\s+FOTO|SE\s+VE\s+DE|NO\s+ES\s+DE|DICE\s+QUE\s+ES)\b/.test(
+        t
+      );
+    if (cuestionaDiferencia || !nombreCandidato || !nombreCandidato.includes(specPedida)) {
+      return {
+        requiereValidacionExperta: true,
+        motivo: `Validar especificación física en bodega (${specPedida}): "${texto.slice(0, 160)}"`,
+      };
+    }
+  }
+
+  // 2. Si el cliente advierte que la foto publicada no coincide con su muestra o pide verificar físicamente la pieza en bodega
+  if (
+    /\b(REVISA\s+QUE\s+ES|LA\s+QUE\s+TE\s+MANDE\s+ES|EN\s+LA\s+FOTO\s+SE\s+VE|NO\s+SE\s+PARECE|ES\s+DISTINT[OA]\s+A\s+LA\s+FOTO|CONFIRMAME\s+EN\s+BODEGA|VALIDAR\s+EN\s+BODEGA|MEDIR\s+EN\s+BODEGA)\b/.test(
+      t
+    )
+  ) {
+    return {
+      requiereValidacionExperta: true,
+      motivo: `Cliente reporta diferencia visual/técnica entre su muestra y la publicación: "${texto.slice(0, 160)}"`,
+    };
+  }
+
   const patronesDuda = [
     /\b(\d{2,3}\s*MM)\b/,
     /\b(BIMASA|MONOMASA|CONVERSI[OÓ]N)\b/,
-    /\b(CU[AÁ]NTOS\s+DIENTES|ESTRIAS|ESTR[IÍ]AS)\b/,
+    /\b(CU[AÁ]NTOS\s+DIENTES|CU[AÁ]NTOS\s+PERNOS|CU[AÁ]NTOS\s+PINES|ESTRIAS|ESTR[IÍ]AS)\b/,
     /\b(LE\s+SIRVE|LE\s+HACE|CALZA|COMPATIBLE|MISMO\s+CALCE)\b/,
     /\b(CAJA\s+SEXTA|CAJA\s+6TA|CAJA\s+5TA|EURO\s*5|EURO\s*6)\b/,
     /\b(CON\s+ABS|SIN\s+ABS|3\s+OREJAS|2\s+OREJAS)\b/,
@@ -1194,7 +1232,7 @@ function detectarDudaTecnicaEscalamiento(texto = '', tieneFotoMuestra = false) {
     }
   }
 
-  if (tieneFotoMuestra && /\b(MUESTRA|FOTO|ROTO|VIEJO|ESTE|IGUAL)\b/i.test(t)) {
+  if (tieneFotoMuestra && /\b(MUESTRA|FOTO|ROTO|VIEJO|ESTE|IGUAL|PERNOS|PINES|MEDIDA)\b/i.test(t)) {
     return {
       requiereValidacionExperta: true,
       motivo: 'Cliente adjunta fotografía de muestra física para confirmar equivalencia OEM en mostrador.',
@@ -2384,6 +2422,24 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion,
   });
 
+  // Si el cliente tiene un producto cotizado en pantalla y plantea una discrepancia o duda física específica
+  // que requiere verificar la pieza en bodega/mostrador (ej. "revisa que es de 3 pernos", "la que te mande es de 4 pernos", "cuántos pernos/estrías/pines tiene"),
+  // pasarlo al motor de escalamiento experto (Paso 4 -> Rama B) sobre el producto cotizado.
+  const itemCotizadoEnPantalla = carritoActual[carritoActual.length - 1] || null;
+  const dudaSobreProductoCotizado = itemCotizadoEnPantalla
+    ? detectarDudaTecnicaEscalamiento(textoBruto, Boolean(fotoUrl), itemCotizadoEnPantalla)
+    : { requiereValidacionExperta: false };
+  const esDudaFisicaEscalableSobreCotizado =
+    clasificacion.tipo === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' &&
+    Boolean(itemCotizadoEnPantalla) &&
+    dudaSobreProductoCotizado.requiereValidacionExperta &&
+    !/\b(LE\s+SIRVE|LE\s+HACE|CALZA|COMPATIBLE)\b/i.test(textoBruto);
+
+  if (esDudaFisicaEscalableSobreCotizado) {
+    clasificacion.tipo = 'BUSQUEDA_CATALOGO';
+    clasificacion.forzarEscalamientoSobreCotizado = true;
+  }
+
   if (clasificacion.tipo === 'BUSQUEDA_CATALOGO' && minutosInactivoActual >= 360) {
     carritoActual = [];
   }
@@ -3170,7 +3226,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
   const categoria = principalSub.categoria;
 
   // ─── PASO 4: EVALUACIÓN DE LA CASCADA (SOPORTA STOCK PARCIAL MULTI-ÍTEM) ──
-  const dudaTecnica = detectarDudaTecnicaEscalamiento(textoCombinado, Boolean(fotoUrl));
+  const candidatoParaEvaluarDuda =
+    candidatosEncontradosGlobal[0] || carritoActual[carritoActual.length - 1] || null;
+  const dudaTecnica = detectarDudaTecnicaEscalamiento(
+    textoCombinado,
+    Boolean(fotoUrl),
+    candidatoParaEvaluarDuda
+  );
   const medidaPreguntada = (textoCombinado.toUpperCase().match(/\b(\d{2,3}\s*MM)\b/) || [])[1] || '';
   const yaResueltoEnMemoria =
     reglasAplicadasGlobal.length > 0 &&
@@ -3182,7 +3244,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ));
 
   let accionTomada = 'cotizacion_directa';
-  if (modoForzado === 'forzar_escalamiento') {
+  if (modoForzado === 'forzar_escalamiento' || clasificacion.forzarEscalamientoSobreCotizado) {
     accionTomada = 'escalamiento_experto';
   } else if (modoForzado === 'forzar_mesa_wsp') {
     accionTomada = 'mesa_whatsapp_viva';
@@ -3449,8 +3511,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
         patente: vehiculo?.patente || '',
       };
 
-      respuestaTexto =
-        `🚗 Identifiqué tu **${etiquetaVehiculo}**. Estamos validando con nuestros proveedores internos para confirmarte el repuesto exacto; apenas lo encontremos te lo confirmaremos por este mismo WhatsApp.`;
+      if (clasificacion.forzarEscalamientoSobreCotizado && mejorCandidato) {
+        const nomCortoEsc = formatearNombreProductoParaVehiculoCliente(mejorCandidato.nombre);
+        respuestaTexto =
+          `🔍 **¡Muy buena observación!** Ya escalé tu consulta técnica a **mostrador / bodega** (Ticket \`${ticketRef}\`) para verificar físicamente en la pieza **${nomCortoEsc}** (\`${mejorCandidato.skuPublicoFrp}\`) el detalle que me indicas con tu **${etiquetaVehiculo}**.\n` +
+          `⏳ Apenas me confirmen desde bodega te aviso por este mismo WhatsApp.`;
+      } else if (candidatosEncontradosGlobal.length > 0) {
+        const cotizacionBase = redactarCotizacionOrquestada({
+          etiquetaVehiculo,
+          candidatosNuevos: candidatosEncontradosGlobal,
+          carritoConsolidado: carritoActual,
+          esPedidoAdicional: fusionAgente6.esPedidoAdicional,
+          urlCarroUnificado: linksCarroCotizacion?.urlCarroUnificado || null,
+          notaRespuestasPrevias,
+          notaAprendida: '',
+          comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
+        });
+        respuestaTexto =
+          `${cotizacionBase}\n\n` +
+          `🔍 **Validación física en mostrador (Ticket \`${ticketRef}\`):** Además, dejé escalada tu especificación técnica a **bodega / mostrador** para confirmar el calce físico exacto con tu **${etiquetaVehiculo}**; apenas me respondan te aviso por este mismo WhatsApp.`;
+      } else {
+        respuestaTexto =
+          `🚗 Identifiqué tu **${etiquetaVehiculo}**. Estamos validando con nuestros proveedores internos (Ticket \`${ticketRef}\`) para confirmarte el repuesto exacto; apenas lo encontremos te lo confirmaremos por este mismo WhatsApp.`;
+      }
     }
   }
 
@@ -3874,6 +3957,7 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       filtrarSkuCarrito,
       vehiculoContexto,
       actualizarMensajesLectura,
+      escalamientosAbiertos,
     } = req.body || {};
 
     const docRef = db.collection(COLECCION_SESIONES_AGENTE).doc(id);
@@ -3958,6 +4042,7 @@ router.post('/sesiones/:id/control-humano', async (req, res, next) => {
       carritoCotizado: carritoCorregido,
       ...(comunaCliente !== undefined ? { comunaCliente } : {}),
       ...(vehiculoContexto && typeof vehiculoContexto === 'object' ? { vehiculoContexto } : {}),
+      ...(Array.isArray(escalamientosAbiertos) ? { escalamientosAbiertos } : {}),
       updatedAt: now,
     };
 

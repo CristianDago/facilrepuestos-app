@@ -874,7 +874,8 @@ router.post('/nodos/:id/sync', requireAdmin, async (req, res, next) => {
       .filter(Boolean);
 
     // Consultar en BigQuery (`soluparts-mostrador-prod.soluparts.escalamientos`) cuáles ya fueron respondidos en portal.soluparts.cl/escalamiento
-    const filasRespondidasBq = await consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRefs);
+    const resBqSync = await consultarRespuestasEscalamientosEnBigQuery(nodo, ticketRefs);
+    const filasRespondidasBq = Array.isArray(resBqSync) ? resBqSync : resBqSync?.rows || [];
     const porIdBq = new Map();
     for (const row of filasRespondidasBq) {
       if (row.id) porIdBq.set(String(row.id), row);

@@ -2625,10 +2625,10 @@ export async function ejecutarCicloCompletoAilooYWooEnBackground({
   return _estadoJobSyncDelta;
 }
 
-// Al iniciar el servidor en producción, ejecutar los jobs pesados solo bajo demanda o cuando ENABLE_AUTO_BRANDS_ON_BOOT === '1'
-// para evitar picos de memoria OOM en el arranque de Cloud Run.
+// Al iniciar el servidor en producción, ejecutar automáticamente la sincronización incremental Ailoo -> Firestore -> Woo
+// tras 45s y luego cada 30 minutos (a menos que explícitamente se desactive con DISABLE_AUTO_STOCK_SYNC === '1').
 const _autoStartBrandsTimer = setTimeout(() => {
-  if (isWooConfigured() && process.env.ENABLE_AUTO_BRANDS_ON_BOOT === '1') {
+  if (isWooConfigured() && process.env.DISABLE_AUTO_STOCK_SYNC !== '1') {
     ejecutarCicloCompletoAilooYWooEnBackground({ ejecutarIngestaAiloo: true }).catch(() => null);
   }
 }, 45000);
@@ -2637,7 +2637,7 @@ if (typeof _autoStartBrandsTimer.unref === 'function') {
 }
 
 const _autoPeriodicSyncTimer = setInterval(() => {
-  if (isWooConfigured() && process.env.ENABLE_AUTO_BRANDS_ON_BOOT === '1') {
+  if (isWooConfigured() && process.env.DISABLE_AUTO_STOCK_SYNC !== '1') {
     ejecutarCicloCompletoAilooYWooEnBackground({ ejecutarIngestaAiloo: true }).catch(() => null);
   }
 }, 30 * 60 * 1000);

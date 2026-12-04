@@ -749,6 +749,11 @@ const MODELOS_A_MARCA = {
   CHEROKEE: 'JEEP',
   WRANGLER: 'JEEP',
   PATRIOT: 'JEEP',
+  'JOYEAR XL': 'DFM',
+  'JOYEAR X3': 'DFM',
+  'JOYEAR X5': 'DFM',
+  'JOYEAR S50': 'DFM',
+  'JOYEAR S500': 'DFM',
   JOYEAR: 'DFM',
   A30: 'DFM',
   AX3: 'DFM',
@@ -1024,6 +1029,7 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bSC15\b/gi, 'CS15'],
     [/\bTIGGO2\b/gi, 'TIGGO 2'],
     [/\bTIGGO3\b/gi, 'TIGGO 3'],
+    [/(\s)\.([12])(\d)\b/g, '$1$2.$3'],
     [/\b(STANDART|EST[AÁ]NDAR|STD)\b/gi, 'STANDARD'],
     // Piezas con errores fonéticos reales en los chats y plurales compuestos
     [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/gi, 'EMBRAGUE'],
@@ -1998,6 +2004,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ? `${textoBrutoBase} ${textoExtraidoFoto}`.trim()
       : textoBrutoBase || textoExtraidoFoto;
   const textoCombinado = normalizarTextoAutomotriz(textoBruto);
+
+  // Limpiar si en `comunaCliente` quedó guardada por error una patente (ej. "RHYC28")
+  if (sesion.comunaCliente && /\b[A-Z]{2,4}\d{2,4}\b/i.test(String(sesion.comunaCliente))) {
+    sesion = { ...sesion, comunaCliente: null };
+  }
 
   // ─── PASO 0.A: REVISAR SI PROVEEDORES YA RESPONDIERON EN VIVO ──────────────
   const { actualizaciones: respuestasVivas, nuevosItemsCotizados } =
@@ -3095,7 +3106,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         sub.tokensRepuesto.includes('MENSULA'));
 
     const modeloVehRaw = String(vehiculo?.modelo || '').toUpperCase().trim();
-    const modeloBaseToken = modeloVehRaw.split(/[\s-]+/).filter(Boolean)[0] || '';
+    const modeloTokens = modeloVehRaw.split(/[\s-]+/).filter(Boolean);
+    const modeloBaseToken = modeloTokens[0] || '';
+    const modeloSubToken = modeloTokens.length > 1 ? modeloTokens[1] : '';
     const equivalenciasModeloFamilia = {
       JS2: ['JS2', 'S2'],
       S2: ['S2', 'JS2'],
@@ -3340,6 +3353,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         } else if (pideTrasero && !pideDelantero) {
           if (itemEsDel && !itemEsTras) scoreRepuesto -= 20;
           if (itemEsTras) scoreRepuesto += 5;
+        } else if (itemEsDel && !itemEsTras) {
+          // Cuando el cliente no especifica posición (ej. "disco de frenos"), priorizar por defecto el DELANTERO (igual que Luna)
+          scoreRepuesto += 2;
         }
 
         if (/\bCOMPLETO\b/.test(nombreItemNorm)) {
@@ -3378,6 +3394,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
             modeloBaseToken &&
             (modelosItem.includes(modeloBaseToken) ||
               new RegExp(`\\b${modeloBaseToken}\\b`).test(nombreItemNorm));
+          const matchSubToken =
+            modeloSubToken &&
+            (modelosItem.some((m) => new RegExp(`\\b${modeloSubToken}\\b`).test(m)) ||
+              new RegExp(`\\b${modeloSubToken}\\b`).test(nombreItemNorm));
           const matchFamilia =
             tokensModeloAceptados.some(
               (tokMod) =>
@@ -3387,8 +3407,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
             modelosItem.some((m) => m.includes(vehiculo.modelo) || vehiculo.modelo.includes(m)) ||
             textoItem.includes(vehiculo.modelo);
 
-          if (matchExactoBase) {
-            scoreVehiculo += 8;
+          if (matchExactoBase && (!modeloSubToken || matchSubToken)) {
+            scoreVehiculo += modeloSubToken ? 14 : 8;
+          } else if (matchExactoBase && modeloSubToken && !matchSubToken) {
+            // El cliente especificó submodelo exacto (ej. "JOYEAR XL") y este ítem es de otro submodelo (ej. "JOYEAR X3, SX6" sin XL)
+            scoreVehiculo -= 6;
           } else if (matchFamilia) {
             scoreVehiculo += 5;
           } else if (!marcasItem.includes('MULTIMARCA')) {

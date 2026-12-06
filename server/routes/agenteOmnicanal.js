@@ -773,13 +773,18 @@ const MODELOS_A_MARCA = {
   C10: 'GREAT WALL',
   C20: 'GREAT WALL',
   C30: 'GREAT WALL',
+  'WINGLE 3': 'GREAT WALL',
   'WINGLE 5': 'GREAT WALL',
   'WINGLE 6': 'GREAT WALL',
   'WINGLE 7': 'GREAT WALL',
   WINGLE: 'GREAT WALL',
   POER: 'GREAT WALL',
+  M4: 'GREAT WALL',
+  H2: 'GREAT WALL',
   H3: 'GREAT WALL',
   H5: 'GREAT WALL',
+  C50: 'GREAT WALL',
+  HOVER: 'GREAT WALL',
   H6: 'HAVAL',
   JOLION: 'HAVAL',
   VIGUS: 'JMC',
@@ -787,12 +792,20 @@ const MODELOS_A_MARCA = {
   X65: 'BAIC',
   X35: 'BAIC',
   X25: 'BAIC',
+  'BAIC PLUS': 'BAIC',
   BJ40: 'BAIC',
   EU5: 'BAIC',
   M20: 'BAIC',
+  '500': 'DFSK',
+  '560': 'DFSK',
   '580': 'DFSK',
+  K05S: 'DFSK',
   K07: 'DFSK',
   K17: 'DFSK',
+  V27: 'DFSK',
+  C21: 'DFSK',
+  C22: 'DFSK',
+  C25: 'DFSK',
   C31: 'DFSK',
   C32: 'DFSK',
   C35: 'DFSK',
@@ -806,19 +819,31 @@ const MODELOS_A_MARCA = {
   FOISON: 'LIFAN',
   GS3: 'GAC',
   GS4: 'GAC',
+  GS5: 'GAC',
   GS8: 'GAC',
+  GONOW: 'GAC',
   EMKOO: 'GAC',
   EMZOOM: 'GAC',
   H220: 'BRILLIANCE',
   H230: 'BRILLIANCE',
   V3: 'BRILLIANCE',
   V5: 'BRILLIANCE',
+  FSV: 'BRILLIANCE',
+  FRV: 'BRILLIANCE',
+  EUPHORIA: 'BRILLIANCE',
+  KONECT: 'BRILLIANCE',
+  SPLENDOR: 'BRILLIANCE',
   F0: 'BYD',
   F3: 'BYD',
+  F3R: 'BYD',
+  G3: 'BYD',
+  S6: 'BYD',
   LC: 'GEELY',
   CK: 'GEELY',
   MK: 'GEELY',
   EC7: 'GEELY',
+  EX7: 'GEELY',
+  GX7: 'GEELY',
   EMGRAND: 'GEELY',
   COOLRAY: 'GEELY',
   GX3: 'GEELY',
@@ -826,8 +851,11 @@ const MODELOS_A_MARCA = {
   OKAVANGO: 'GEELY',
   X7: 'GEELY',
   HAISE: 'JINBEI',
+  G7: 'FOTON',
   TERRACOTA: 'FOTON',
   FT500: 'FOTON',
+  'FT-CREW': 'FOTON',
+  FTCREW: 'FOTON',
   K1: 'FOTON',
   DEER: 'GREAT WALL',
   SAFE: 'GREAT WALL',
@@ -835,6 +863,9 @@ const MODELOS_A_MARCA = {
   FLORID: 'GREAT WALL',
   ADMIRAL: 'ZX AUTO',
   'GRAND TIGER': 'ZX AUTO',
+  TERRALORD: 'ZX AUTO',
+  'RICH 6': 'ZNA',
+  DF6: 'ZNA',
   RICH: 'ZNA',
   H2L: 'BRILLIANCE',
   X30: 'BRILLIANCE',
@@ -845,6 +876,43 @@ const MODELOS_A_MARCA = {
   MINYI: 'HAFEI',
   RUIYI: 'HAFEI',
   ZHONGYI: 'HAFEI',
+  CX70: 'CHANGAN',
+  CV1: 'CHANGAN',
+  CV2: 'CHANGAN',
+  CM5: 'CHANGAN',
+  CM10: 'CHANGAN',
+  CS75: 'CHANGAN',
+  CS85: 'CHANGAN',
+  'UNI-T': 'CHANGAN',
+  'UNI-K': 'CHANGAN',
+  'ARRIZO 7': 'CHERY',
+  'GRAND TIGGO': 'CHERY',
+  SKIN: 'CHERY',
+  DESTINY: 'CHERY',
+  BEAT: 'CHERY',
+  FACE: 'CHERY',
+  S21: 'CHERY',
+  H30: 'DFM',
+  S30: 'DFM',
+  SUCCE: 'DFM',
+  AX5: 'DFM',
+  S500: 'DFM',
+  X200: 'JAC',
+  REIN: 'JAC',
+  JS6: 'JAC',
+  JS8: 'JAC',
+  V90: 'MAXUS',
+  T80: 'FAW',
+  D60: 'FAW',
+  X70: 'JETOUR',
+  DASHING: 'JETOUR',
+  C5: 'OMODA',
+  'HAIMA 2': 'HAIMA',
+  'HAIMA 3': 'HAIMA',
+  'HAIMA 7': 'HAIMA',
+  FSTAR: 'HAIMA',
+  T3: 'KYC',
+  X5: 'KYC',
 };
 
 const COMUNAS_Y_CIUDADES_CHILE = [
@@ -1053,8 +1121,12 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\b(CHERRY|CHERI)\b/gi, 'CHERY'],
     [/\b(SANYON|SAN\s+YONG|SSANG\s+YONG)\b/gi, 'SSANGYONG'],
     [/\b(GREATWALL|GRET\s+WALL|G\.?\s*WALL)\b/gi, 'GREAT WALL'],
-    [/\bGREAT\s+WALL\s+([567])\b/gi, 'GREAT WALL WINGLE $1'],
-    [/\bMG\s*(350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
+    [/\bGREAT\s+WALL\s+([3567])\b/gi, 'GREAT WALL WINGLE $1'],
+    [/\bWINGLE\s*([3567])\b/gi, 'WINGLE $1'],
+    [/\bMG\s*(3|5|6|350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
+    [/\bTIGGO\s*([234578])\b/gi, 'TIGGO $1'],
+    [/\bARRIZO\s*([357])\b/gi, 'ARRIZO $1'],
+    [/\b(CHERY|CHANGAN|JAC|DFM|DFSK|BAIC|BYD|LIFAN|MAXUS|FOTON|HAIMA|GEELY|JETOUR|OMODA|GREAT\s*WALL|BRILLIANCE|FAW|HAFEI|ZNA|KYC)(TIGGO|ARRIZO|CS\d+|CX\d+|A500|S\d+|J\d+|JS\d+|T\d+|X\d+|AX\d+|SX\d+|H\d+|C\d+|V\d+|G\d+|F\d+|M\d+|K\d+|L[C]|C[K]|M[K])\b/gi, '$1 $2'],
     [/\bMARCHA\s+ATR[AÁ]S\b/gi, 'REVERSA'],
     [/\bVOLEX\b/gi, 'VOLEEX'],
     [/\bALVIN\b/gi, 'ALSVIN'],
@@ -1062,8 +1134,6 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bHAFEY\b/gi, 'HAFEI'],
     [/\bSC35\b/gi, 'CS35'],
     [/\bSC15\b/gi, 'CS15'],
-    [/\bTIGGO2\b/gi, 'TIGGO 2'],
-    [/\bTIGGO3\b/gi, 'TIGGO 3'],
     [/(\s)\.([12])(\d)\b/g, '$1$2.$3'],
     [/\b(STANDART|EST[AÁ]NDAR|STD)\b/gi, 'STANDARD'],
     // Piezas con errores fonéticos reales en los chats y plurales compuestos
@@ -3127,6 +3197,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
       'PISADERA',
       'REJILLA',
       'GRILLA',
+      'METAL',
+      'RODAMIENTO',
+      'FAROL',
+      'DEPOSITO',
+      'GUARDAFANGO',
+      'EMBELLECEDOR',
+      'MOLDURA',
+      'REFLECTANTE',
+      'BISEL',
+      'PASADOR',
+      'DAMPER',
+      'DEPRESOR',
     ];
     const skuBuscadoExplicito =
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
@@ -3203,21 +3285,26 @@ export async function ejecutarCascadaAgenteOmnicanal({
             piezasClaveEnSub.includes('PARACHOQUE') &&
             !sub.tokensRepuesto.includes('CROMADO') &&
             !sub.tokensRepuesto.includes('MOLDURA') &&
-            /^(CROMADO|MOLDURA|SOPORTE|MENSULA|REJILLA)\b/.test(nombreItemNorm)
+            !sub.tokensRepuesto.includes('EMBELLECEDOR') &&
+            !sub.tokensRepuesto.includes('REJILLA') &&
+            !sub.tokensRepuesto.includes('MENSULA') &&
+            /^(CROMADO|MOLDURA|SOPORTE|MENSULA|REJILLA|EMBELLECEDOR|REFLECTANTE)\b/.test(nombrePiezaSinVehiculos)
           ) {
-            scoreRepuesto -= 12;
+            scoreRepuesto -= 15;
           }
           if (
             piezasClaveEnSub.includes('NEBLINERO') &&
             !sub.tokensRepuesto.includes('MARCO') &&
             !sub.tokensRepuesto.includes('BISEL') &&
-            /^(MARCO|BISEL|TAPA)\b/.test(nombreItemNorm)
+            !sub.tokensRepuesto.includes('CROMADO') &&
+            !sub.tokensRepuesto.includes('REFLECTANTE') &&
+            /^(MARCO|BISEL|TAPA|CROMADO|REFLECTANTE|EMBELLECEDOR)\b/.test(nombrePiezaSinVehiculos)
           ) {
-            scoreRepuesto -= 12;
+            scoreRepuesto -= 15;
           }
         }
 
-        // ─── FILTRO ESTRICTO DE SUBSISTEMA PARA PIEZAS COMPUESTAS (EVITA OFRECER BOMBA EMBRAGUE/AGUA SI PIDE BOMBA FRENO) ───
+        // ─── FILTRO ESTRICTO DE SUBSISTEMA PARA PIEZAS COMPUESTAS EN TODO EL CATÁLOGO ───
         const subQueryStr = sub.tokensRepuesto.join(' ');
         const SUBSISTEMAS_EXCLUSIVOS = [
           {
@@ -3292,16 +3379,66 @@ export async function ejecutarCascadaAgenteOmnicanal({
               /\bDIRECCION\b/,
             ],
           },
+          {
+            cabeza: /\bMETAL(?:ES)?\b/,
+            subtipos: [/\bBIELA\b/, /\bBANCADA\b/, /\bAXIAL(?:ES)?\b/],
+          },
+          {
+            cabeza: /\bRODAMIENTOS?\b/,
+            subtipos: [
+              /\bEMPUJE\b/,
+              /\b(MAZA|RUEDA)\b/,
+              /\bCAZOLETA\b/,
+              /\bPILOTO\b/,
+            ],
+          },
+          {
+            cabeza: /\bMOTOR\b/,
+            subtipos: [
+              /\b(PARTIDA|ARRANQUE)\b/,
+              /\bLIMPIAPARABRISAS\b/,
+              /\bALZAVIDRIOS?\b/,
+              /\b(CALEFACCION|SOPLADOR)\b/,
+            ],
+          },
+          {
+            cabeza: /\bMANILLAS?\b/,
+            subtipos: [
+              /\b(EXTERIOR|EXTERNA)\b/,
+              /\b(INTERIOR|INTERNA)\b/,
+              /\b(PORTALON|MALETERO)\b/,
+            ],
+          },
+          {
+            cabeza: /\bBANDEJAS?\b/,
+            subtipos: [/\bSUPERIOR\b/, /\bINFERIOR\b/],
+          },
+          {
+            cabeza: /\bRADIADOR\b/,
+            subtipos: [/\bCALEFACCION\b/, /\bAGUA\b/],
+          },
+          {
+            cabeza: /\bRETEN(?:ES)?\b/,
+            subtipos: [
+              /\bCIGUENAL\b/,
+              /\bLEVAS?\b/,
+              /\bVALVULAS?\b/,
+              /\b(RUEDA|MAZA)\b/,
+              /\b(CAJA|EJE|COLA)\b/,
+              /\bDIFERENCIAL\b/,
+              /\bDISTRIBUCION\b/,
+            ],
+          },
         ];
 
         for (const reglaSub of SUBSISTEMAS_EXCLUSIVOS) {
           if (reglaSub.cabeza.test(subQueryStr)) {
             const subtipoPedido = reglaSub.subtipos.find((rx) => rx.test(subQueryStr));
             if (subtipoPedido) {
-              if (subtipoPedido.test(nombreItemNorm)) {
+              if (subtipoPedido.test(nombrePiezaSinVehiculos)) {
                 scoreRepuesto += 8;
               } else {
-                // El cliente especificó el subsistema (ej. "BOMBA DE FRENOS") y este producto NO es de ese subsistema (ej. es "BOMBA EMBRAGUE" o "BOMBA AGUA")
+                // El cliente especificó el subsistema y el nombre de la pieza NO corresponde a ese subsistema
                 return { item, scoreRepuesto: -30, scoreVehiculo: 0, scoreTotal: -30 };
               }
             }

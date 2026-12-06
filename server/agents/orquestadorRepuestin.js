@@ -107,8 +107,18 @@ export function redactarCotizacionOrquestada({
       /\b(BOMBA|CALIPER|CREMALLERA|CILINDRO)\b/i.test(String(c.subConsultaResumen || '')) &&
       !/\bKIT\b/i.test(String(c.nombre || ''))
   );
+  const pidioEmpaquetaduraSueltaYOfreceKit = itemsMostrar.some(
+    (c) =>
+      /\bEMPAQUETADURA\b/i.test(String(c.subConsultaResumen || '')) &&
+      /\b(TAPA|VALVULA|CULATA|MULTIPLE|CARTER)\b/i.test(String(c.subConsultaResumen || '')) &&
+      !/\bKIT\b/i.test(String(c.subConsultaResumen || '')) &&
+      /\bKIT\s+EMPAQUETADURA\b/i.test(String(c.nombre || '')) &&
+      !/\b(TAPA|VALVULA|CULATA|MULTIPLE|CARTER)\b/i.test(String(c.nombre || '').split(/\s+para\s+/i)[0])
+  );
   const notaKitCompleta = pidioKitDePiezaCompleta
     ? `\n_(Nota: No trabajamos el kit de reparación interno suelto, pero sí tenemos disponible la **pieza completa nueva** llegar e instalar)_`
+    : pidioEmpaquetaduraSueltaYOfreceKit
+    ? `\n_(Nota: No tenemos esa empaquetadura suelta por separado, pero sí tenemos disponible el **Kit de Empaquetadura de motor completo** que la incluye)_`
     : '';
 
   const encabezado = esPedidoAdicional

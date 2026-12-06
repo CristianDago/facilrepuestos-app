@@ -566,6 +566,13 @@ const MARCAS_CONOCIDAS = [
   'KAIYI',
   'SWM',
   'SHINERAY',
+  'JINBEI',
+  'ZNA',
+  'HAIMA',
+  'CHANGHE',
+  'GONOW',
+  'SMA',
+  'ZX',
 ];
 
 const MODELOS_A_MARCA = {
@@ -818,6 +825,26 @@ const MODELOS_A_MARCA = {
   AZKARRA: 'GEELY',
   OKAVANGO: 'GEELY',
   X7: 'GEELY',
+  HAISE: 'JINBEI',
+  TERRACOTA: 'FOTON',
+  FT500: 'FOTON',
+  K1: 'FOTON',
+  DEER: 'GREAT WALL',
+  SAFE: 'GREAT WALL',
+  SOCOOL: 'GREAT WALL',
+  FLORID: 'GREAT WALL',
+  ADMIRAL: 'ZX AUTO',
+  'GRAND TIGER': 'ZX AUTO',
+  RICH: 'ZNA',
+  H2L: 'BRILLIANCE',
+  X30: 'BRILLIANCE',
+  T30: 'BRILLIANCE',
+  T32: 'BRILLIANCE',
+  T50: 'BRILLIANCE',
+  T52: 'BRILLIANCE',
+  MINYI: 'HAFEI',
+  RUIYI: 'HAFEI',
+  ZHONGYI: 'HAFEI',
 };
 
 const COMUNAS_Y_CIUDADES_CHILE = [
@@ -998,6 +1025,14 @@ const STOPWORDS_BUSQUEDA = new Set([
   'ATENTA',
   'HOLA',
   'MUCHAS',
+  'MUESTRA',
+  'FISICA',
+  'INSTALADA',
+  'CORRESPONDIENTE',
+  'BENCINERO',
+  'BENCINERA',
+  'PETROLERO',
+  'PETROLERA',
 ]);
 
 /**
@@ -1990,6 +2025,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
     String(str || '')
       .replace(/\[Adjunto enviado por WhatsApp\]/gi, '')
       .replace(/📷\s*\[Fotograf[ií]a enviada por WhatsApp\]/gi, '')
+      .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+instalada\s+en\s+el\s+veh[ií]culo\s+correspondiente\s+a\s+/i, '')
+      .replace(/^📷\s*/i, '')
       .replace(/^🎙️\s*"|"\s*$/g, '')
       .trim();
 
@@ -3140,12 +3177,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
           return { item, scoreRepuesto: -50, scoreVehiculo: 0, scoreTotal: -50 };
         }
 
-        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA),
-        // exigir que el nombre del producto corresponda a esa pieza y no solo a su categoría.
+        // Evaluar la pieza buscada únicamente contra el nombre real de la pieza ANTES de "PARA <vehículos>"
+        // para que "8 VALVULAS" o "CON TURBO" en la lista de vehículos compatibles no haga match falso con una válvula o un turbo.
+        const nombrePiezaSinVehiculos = nombreItemNorm.split(/\s+PARA\s+/)[0].trim();
+
+        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA, EMPAQUETADURA),
+        // exigir que el nombre de la pieza (antes de "PARA") contenga la pieza principal buscada.
         if (piezasClaveEnSub.length > 0) {
-          const coincidePiezaEnNombre = piezasClaveEnSub.some((pieza) =>
-            nombreItemNorm.includes(pieza)
-          );
+          const piezaPrincipal = piezasClaveEnSub[0];
+          const coincidePiezaEnNombre =
+            nombrePiezaSinVehiculos.includes(piezaPrincipal) ||
+            piezasClaveEnSub.every((pieza) => nombrePiezaSinVehiculos.includes(pieza));
           if (!coincidePiezaEnNombre) {
             return { item, scoreRepuesto: -20, scoreVehiculo: 0, scoreTotal: -20 };
           }
@@ -3304,8 +3346,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
               ? tok.slice(0, -1)
               : tok;
           if (
-            nombreItemNorm.includes(tok) ||
-            (tokSingular !== tok && nombreItemNorm.includes(tokSingular))
+            nombrePiezaSinVehiculos.includes(tok) ||
+            (tokSingular !== tok && nombrePiezaSinVehiculos.includes(tokSingular))
           ) {
             scoreRepuesto += 5;
           } else if (
@@ -5866,6 +5908,7 @@ export async function manejarWebhookPostMeta(req, res) {
     const textoUnificado = mensajesRafaga
       .map((m) => {
         const txt = String(m.texto || '')
+          .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+instalada\s+en\s+el\s+veh[ií]culo\s+correspondiente\s+a\s+/i, '')
           .replace(/^📷\s*/i, '')
           .replace(/^🎙️\s*"|"\s*$/g, '')
           .trim();

@@ -78,8 +78,16 @@ export function redactarCotizacionOrquestada({
     );
   });
 
+  const esOpcionesTapabarroGuardafango =
+    itemsMostrar.length > 1 &&
+    itemsMostrar.some((c) => /\bTAPABARRO\b/i.test(String(c.nombre || ''))) &&
+    itemsMostrar.some((c) => /\bGUARDAFANGO\b/i.test(String(c.nombre || '')));
+
   const bloqueCarroMultiple =
-    itemsMostrar.length > 1 && urlCarroUnificado && !esOpcionesPorModeloSinModeloEspecifico
+    itemsMostrar.length > 1 &&
+    urlCarroUnificado &&
+    !esOpcionesPorModeloSinModeloEspecifico &&
+    !esOpcionesTapabarroGuardafango
       ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${urlCarroUnificado}`
       : '';
 

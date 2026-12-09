@@ -1006,6 +1006,11 @@ const STOPWORDS_BUSQUEDA = new Set([
   'DIA',
   'QUIERO',
   'QUISIERA',
+  'QUERIA',
+  ' CONSULTA ',
+  'CONSULTA',
+  'CONSULTAR',
+  'CONSULTO',
   'PREGUNTAR',
   'VER',
   'DONDE',
@@ -1204,6 +1209,17 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bFOCOS\b/gi, 'FOCO'],
     [/\bESPEJOS\b/gi, 'ESPEJO'],
     [/\bTAPABARROS\b/gi, 'TAPABARRO'],
+    [/\bGUARDABARROS?\b/gi, 'TAPABARRO GUARDAFANGO'],
+    [/\bGUARDAFANGOS\b/gi, 'GUARDAFANGO'],
+    [/\bPARABRISAS\b/gi, 'PARABRISA'],
+    [/\bPORTALONES\b/gi, 'PORTALON'],
+    [/\bMALETEROS?\b/gi, 'PORTALON MALETERO'],
+    [/\bRELOJ\s+(?:DE\s+)?AIRBAG\b/gi, 'CINTA AIRBAG'],
+    [/\bSERPENTINA\b/gi, 'CINTA AIRBAG'],
+    [/\bPATA\s+(?:DE\s+)?MOTOR\b/gi, 'SOPORTE MOTOR'],
+    [/\bPATA\s+(?:DE\s+)?CAJA\b/gi, 'SOPORTE CAJA'],
+    [/\bMOTOR\s+(?:DE\s+)?ARRANQUE\b/gi, 'MOTOR PARTIDA'],
+    [/\bRADIADOR\s+(?:DE\s+)?(?:AIRE\s+ACONDICIONADO|A\/C|AC)\b/gi, 'CONDENSADOR'],
     [/\bBANDEJAS\b/gi, 'BANDEJA'],
     [/\bROTULAS\b/gi, 'ROTULA'],
     [/\bBIELETAS\b/gi, 'BIELETA'],
@@ -1369,7 +1385,7 @@ async function consultarCerebroLunaSoluparts({
         sesion: `frp-copilot-${String(sesionId || 'anon').slice(-20)}-${Date.now()}`,
         texto: promptLuna,
       }),
-      signal: AbortSignal.timeout(9500),
+      signal: AbortSignal.timeout(16000),
     });
 
     if (!resp.ok) return { itemsEncontrados: [], respuestaLuna: '' };
@@ -3494,12 +3510,68 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ? equivalenciasModeloFamilia[modeloBaseToken] || [modeloBaseToken]
       : [];
 
+    const SINONIMOS_PIEZAS_CATALOGO = {
+      GUARDABARRO: ['TAPABARRO', 'GUARDAFANGO', 'GUARDABARRO'],
+      TAPABARRO: ['TAPABARRO', 'GUARDAFANGO', 'GUARDABARRO'],
+      GUARDAFANGO: ['GUARDAFANGO', 'TAPABARRO', 'GUARDABARRO'],
+      FOCO: ['OPTICO', 'FAROL', 'FOCO', 'NEBLINERO'],
+      OPTICO: ['OPTICO', 'FAROL', 'FOCO'],
+      FAROL: ['FAROL', 'OPTICO', 'FOCO'],
+      CABLE: ['PIOLA', 'CABLE'],
+      PIOLA: ['PIOLA', 'CABLE'],
+      REJILLA: ['REJILLA', 'GRILLA', 'MASCARA'],
+      GRILLA: ['GRILLA', 'MASCARA', 'REJILLA'],
+      MASCARA: ['MASCARA', 'GRILLA', 'REJILLA'],
+      BOMBA: ['BOMBA', 'BOMBIN', 'CILINDRO'],
+      BOMBIN: ['BOMBIN', 'BOMBA', 'CILINDRO'],
+      CILINDRO: ['CILINDRO', 'BOMBIN', 'BOMBA'],
+      RODAMIENTO: ['RODAMIENTO', 'MAZA'],
+      MAZA: ['MAZA', 'RODAMIENTO'],
+      PALIER: ['PALIER', 'SEMIEJE', 'EJE', 'HOMOCINETICA', 'TRIPOIDE'],
+      SEMIEJE: ['SEMIEJE', 'PALIER', 'EJE', 'HOMOCINETICA', 'TRIPOIDE'],
+      HOMOCINETICA: ['HOMOCINETICA', 'SEMIEJE', 'PALIER', 'EJE'],
+      EJE: ['EJE', 'SEMIEJE', 'PALIER', 'HOMOCINETICA'],
+      SONDA: ['SONDA', 'SENSOR'],
+      SENSOR: ['SENSOR', 'SONDA', 'BULBO'],
+      PASTILLAS: ['PASTILLAS', 'PASTILLA'],
+      PASTILLA: ['PASTILLA', 'PASTILLAS'],
+      PARABRISAS: ['PARABRISAS', 'PARABRISA'],
+      PARABRISA: ['PARABRISA', 'PARABRISAS'],
+      PORTALON: ['PORTALON', 'MALETERO'],
+      MALETERO: ['MALETERO', 'PORTALON'],
+      MENSULA: ['MENSULA', 'SOPORTE'],
+      MANGUETA: ['MANGUETA', 'PORTAMAZA', 'MUNON'],
+      PORTAMAZA: ['PORTAMAZA', 'MANGUETA', 'MUNON'],
+      MUNON: ['MUNON', 'MANGUETA', 'PORTAMAZA'],
+      ELECTROVENTILADOR: ['ELECTROVENTILADOR', 'VENTILADOR'],
+      VENTILADOR: ['VENTILADOR', 'ELECTROVENTILADOR'],
+      EMPAQUETADURA: ['EMPAQUETADURA', 'JUNTA', 'EMPAQUE'],
+    };
+
+    const obtenerVariantesTokenPieza = (tok = '') => {
+      const upperTok = String(tok || '').toUpperCase().trim();
+      const sing =
+        upperTok.endsWith('ES') && upperTok.length > 4
+          ? upperTok.slice(0, -2)
+          : upperTok.endsWith('S') && upperTok.length > 3
+          ? upperTok.slice(0, -1)
+          : upperTok;
+      return Array.from(
+        new Set([
+          upperTok,
+          sing,
+          ...(SINONIMOS_PIEZAS_CATALOGO[upperTok] || []),
+          ...(SINONIMOS_PIEZAS_CATALOGO[sing] || []),
+        ])
+      ).filter(Boolean);
+    };
+
     const candidatosSub = itemsInventario
       .map((item) => {
         let scoreRepuesto = 0;
         let scoreVehiculo = 0;
 
-        const nombreItemNorm = String(item.nombre || '')
+        const nombreItemNorm = normalizarTextoAutomotriz(String(item.nombre || ''))
           .toUpperCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '');
@@ -3517,13 +3589,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
         // para que "8 VALVULAS" o "CON TURBO" en la lista de vehículos compatibles no haga match falso con una válvula o un turbo.
         const nombrePiezaSinVehiculos = nombreItemNorm.split(/\s+PARA\s+/)[0].trim();
 
-        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA, EMPAQUETADURA),
-        // exigir que el nombre de la pieza (antes de "PARA") contenga la pieza principal buscada.
+        // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA, TAPABARRO/GUARDAFANGO),
+        // exigir que el nombre de la pieza (antes de "PARA") contenga alguna de las variantes/sinónimos de la pieza buscada.
         if (piezasClaveEnSub.length > 0) {
-          const piezaPrincipal = piezasClaveEnSub[0];
-          const coincidePiezaEnNombre =
-            nombrePiezaSinVehiculos.includes(piezaPrincipal) ||
-            piezasClaveEnSub.every((pieza) => nombrePiezaSinVehiculos.includes(pieza));
+          const coincidePiezaEnNombre = piezasClaveEnSub.some((pieza) =>
+            obtenerVariantesTokenPieza(pieza).some((variante) =>
+              nombrePiezaSinVehiculos.includes(variante)
+            )
+          );
           if (!coincidePiezaEnNombre) {
             return { item, scoreRepuesto: -20, scoreVehiculo: 0, scoreTotal: -20 };
           }
@@ -3710,41 +3783,31 @@ export async function ejecutarCascadaAgenteOmnicanal({
                 .join(' ')
             : '';
 
-        const textoItem = [
-          item.nombre,
-          item.descripcion,
-          item.categoria,
-          item.subcategoria,
-          item.subcategoriaDetalle,
-          item.tipoPieza,
-          item.codigo,
-          item.codigoProducto,
-          codigosEquivalentesStr,
-          modelosDictStr,
-          item.skuPublicoFrp,
-          item.fabricante,
-        ]
-          .join(' ')
+        const textoItem = normalizarTextoAutomotriz(
+          [
+            item.nombre,
+            item.descripcion,
+            item.categoria,
+            item.subcategoria,
+            item.subcategoriaDetalle,
+            item.tipoPieza,
+            item.codigo,
+            item.codigoProducto,
+            codigosEquivalentesStr,
+            modelosDictStr,
+            item.skuPublicoFrp,
+            item.fabricante,
+          ].join(' ')
+        )
           .toUpperCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '');
 
         for (const tok of sub.tokensRepuesto) {
-          const tokSingular =
-            tok.endsWith('ES') && tok.length > 4
-              ? tok.slice(0, -2)
-              : tok.endsWith('S') && tok.length > 3
-              ? tok.slice(0, -1)
-              : tok;
-          if (
-            nombrePiezaSinVehiculos.includes(tok) ||
-            (tokSingular !== tok && nombrePiezaSinVehiculos.includes(tokSingular))
-          ) {
+          const variantesTok = obtenerVariantesTokenPieza(tok);
+          if (variantesTok.some((v) => nombrePiezaSinVehiculos.includes(v))) {
             scoreRepuesto += 5;
-          } else if (
-            tok !== 'KIT' &&
-            (textoItem.includes(tok) || (tokSingular !== tok && textoItem.includes(tokSingular)))
-          ) {
+          } else if (tok !== 'KIT' && variantesTok.some((v) => textoItem.includes(v))) {
             scoreRepuesto += 3;
           }
         }
@@ -3814,8 +3877,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
                 .map((s) => s.trim())
                 .filter(Boolean);
 
+        const matchExactoBasePre =
+          modeloBaseToken &&
+          (modelosItem.includes(modeloBaseToken) ||
+            new RegExp(`\\b${modeloBaseToken}\\b`).test(nombreItemNorm));
+
         if (vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA') {
-          if (marcasItem.includes(vehiculo.marca) || textoItem.includes(vehiculo.marca)) {
+          if (
+            marcasItem.includes(vehiculo.marca) ||
+            textoItem.includes(vehiculo.marca) ||
+            matchExactoBasePre
+          ) {
             scoreVehiculo += 4;
           } else if (marcasItem.length > 0) {
             scoreVehiculo -= 10;
@@ -3823,10 +3895,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         }
 
         if (vehiculo?.modelo) {
-          const matchExactoBase =
-            modeloBaseToken &&
-            (modelosItem.includes(modeloBaseToken) ||
-              new RegExp(`\\b${modeloBaseToken}\\b`).test(nombreItemNorm));
+          const matchExactoBase = matchExactoBasePre;
           const matchSubToken =
             modeloSubToken &&
             (modelosItem.some((m) => new RegExp(`\\b${modeloSubToken}\\b`).test(m)) ||
@@ -3875,7 +3944,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
         );
       })
       .sort((a, b) => b.scoreTotal - a.scoreTotal)
-      .slice(0, esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1);
+      .slice(
+        0,
+        esSoloMarcaSinModelo
+          ? 5
+          : pideParODos || (!pideIzquierdo && !pideDerecho && sub.tokensRepuesto.includes('TAPABARRO'))
+          ? 2
+          : 1
+      );
 
     // ─── CO-PILOTO EN VIVO CON EL CEREBRO DE LUNA (SOLUPARTS CONVERSATIONAL ANALYTICS) ───
     // Si el buscador local no encontró candidatos o si el cliente solo indicó la marca sin modelo (ej. "BUSCA SET PIOLA CAMBIO DANFENG"),

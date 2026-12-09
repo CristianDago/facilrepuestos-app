@@ -60,6 +60,21 @@ export function formatearNombreProductoParaVehiculoCliente(nombreCrudo = '', opc
   const partesPara = raw.split(/\s+para\s+/i);
   const basePieza = partesPara[0].replace(/\s+/g, ' ').trim();
   if (!opciones?.incluirAplicacionMarca || partesPara.length < 2) {
+    if (partesPara.length >= 2) {
+      const restoSinPromos = partesPara
+        .slice(1)
+        .join(' ')
+        .replace(/\((?:OFERTA|BODEGAZO|LIQUIDACION)[^)]*\)/gi, '')
+        .toUpperCase();
+      const tieneOld = /\bOLD\b/.test(restoSinPromos);
+      const tieneNew = /\bNEW\b/.test(restoSinPromos);
+      if (tieneOld && !tieneNew && !/\bOLD\b/i.test(basePieza)) {
+        return `${basePieza} (Generación OLD)`;
+      }
+      if (tieneNew && !tieneOld && !/\bNEW\b/i.test(basePieza)) {
+        return `${basePieza} (Generación NEW)`;
+      }
+    }
     return basePieza || raw;
   }
   const restoAplicacion = partesPara.slice(1).join(' / ').replace(/\s+/g, ' ').trim();

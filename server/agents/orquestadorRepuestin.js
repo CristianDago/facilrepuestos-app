@@ -56,12 +56,16 @@ export function redactarCotizacionOrquestada({
   notaRespuestasPrevias = '',
   notaAprendida = '',
   comunaCliente = null,
+  esOpcionesPorModeloSinModeloEspecifico = false,
+  marcaVehiculo = '',
 }) {
   const clasificacion = clasificarCandidatosErpPorReglaOrigen(carritoConsolidado);
   const itemsMostrar = esPedidoAdicional ? clasificacion.candidatos : candidatosNuevos;
 
   const lineasProductos = itemsMostrar.map((c) => {
-    const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre);
+    const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre, {
+      incluirAplicacionMarca: esOpcionesPorModeloSinModeloEspecifico ? marcaVehiculo || true : false,
+    });
     const stockReal = Math.max(1, Number(c.stock || 1));
     const txtUnidades =
       stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
@@ -75,7 +79,7 @@ export function redactarCotizacionOrquestada({
   });
 
   const bloqueCarroMultiple =
-    itemsMostrar.length > 1 && urlCarroUnificado
+    itemsMostrar.length > 1 && urlCarroUnificado && !esOpcionesPorModeloSinModeloEspecifico
       ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${urlCarroUnificado}`
       : '';
 
@@ -123,10 +127,13 @@ export function redactarCotizacionOrquestada({
 
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
+    : esOpcionesPorModeloSinModeloEspecifico
+    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos disponibles en Santiago las siguientes opciones según el modelo:${notaKitCompleta}`
     : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
-  const preguntaFinal =
-    `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
+  const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
+    ? `¿Para qué **modelo exacto y año** de **${marcaVehiculo || etiquetaVehiculo}** (o **patente**) la necesitas? Si ya identificaste tu modelo en la lista, puedes comprarla directo en su link para reservar tu unidad.`
+    : `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (
     `${notaRespuestasPrevias}${encabezado}\n\n` +

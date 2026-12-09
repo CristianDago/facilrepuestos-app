@@ -54,12 +54,29 @@ const COMUNAS_Y_CIUDADES_CLAVE = [
  * (ej. "RODAMIENTO CAZOLETA DELANTERA POR PAR para BYD F0 / JAC J2 / ... / CHERY ARRIZO 3 / CHANGAN CS15")
  * para dejar únicamente el nombre limpio de la pieza: "RODAMIENTO CAZOLETA DELANTERA POR PAR".
  */
-export function formatearNombreProductoParaVehiculoCliente(nombreCrudo = '') {
+export function formatearNombreProductoParaVehiculoCliente(nombreCrudo = '', opciones = {}) {
   const raw = String(nombreCrudo || '').trim();
   if (!raw) return 'Repuesto Automotriz';
   const partesPara = raw.split(/\s+para\s+/i);
   const basePieza = partesPara[0].replace(/\s+/g, ' ').trim();
-  return basePieza || raw;
+  if (!opciones?.incluirAplicacionMarca || partesPara.length < 2) {
+    return basePieza || raw;
+  }
+  const restoAplicacion = partesPara.slice(1).join(' / ').replace(/\s+/g, ' ').trim();
+  const marcaBuscada = String(opciones.incluirAplicacionMarca || '').toUpperCase().trim();
+  if (marcaBuscada && marcaBuscada !== 'MULTIMARCA') {
+    const bloques = restoAplicacion
+      .split(/\s*\/\s*/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    const bloquesMarca = bloques.filter((b) =>
+      new RegExp(`\\b${marcaBuscada}\\b`, 'i').test(b)
+    );
+    if (bloquesMarca.length > 0) {
+      return `${basePieza} — Para ${bloquesMarca.join(' / ')}`;
+    }
+  }
+  return `${basePieza} — Para ${restoAplicacion}`;
 }
 
 /**

@@ -765,10 +765,12 @@ const MODELOS_A_MARCA = {
   A30: 'DFM',
   AX3: 'DFM',
   AX4: 'DFM',
+  AX5: 'DFM',
   AX7: 'DFM',
   SX5: 'DFM',
   SX6: 'DFM',
   S50: 'DFM',
+  S500: 'DFM',
   VOLEEX: 'GREAT WALL',
   C10: 'GREAT WALL',
   C20: 'GREAT WALL',
@@ -952,7 +954,12 @@ const STOPWORDS_BUSQUEDA = new Set([
   'DIAS',
   'NOCHES',
   'NECESITO',
+  'NECESITAMOS',
   'BUSCO',
+  'BUSCA',
+  'BUSCAN',
+  'BUSCAMOS',
+  'ANDAMOS',
   'COTIZAR',
   'TIENEN',
   'TIENES',
@@ -1078,7 +1085,12 @@ const STOPWORDS_BUSQUEDA = new Set([
   'MANEJA',
   'MANEJAN',
   'NECESITO',
+  'NECESITAMOS',
   'BUSCO',
+  'BUSCA',
+  'BUSCAN',
+  'BUSCAMOS',
+  'ANDAMOS',
   'COTIZAR',
   'ANO',
   'ANOS',
@@ -1115,17 +1127,31 @@ function normalizarTextoAutomotriz(texto = '') {
     (_m, slug) => String(slug || '').replace(/[-_]+/g, ' ')
   );
   const reemplazos = [
-    // Marcas y modelos mal escritos frecuentemente en WhatsApp
-    [/\b(DONFEN|DONG\s*FENG|DONGFENG|DFLM|DFM\s+DONGFENG)\b/gi, 'DFM'],
-    [/\b(YAC|JAZ|JAK)\b/gi, 'JAC'],
-    [/\b(CHERRY|CHERI)\b/gi, 'CHERY'],
-    [/\b(SANYON|SAN\s+YONG|SSANG\s+YONG)\b/gi, 'SSANGYONG'],
-    [/\b(GREATWALL|GRET\s+WALL|G\.?\s*WALL)\b/gi, 'GREAT WALL'],
+    // Marcas y modelos mal escritos frecuentemente en WhatsApp (sincronizado con map_marca_alias.csv de Luna Soluparts)
+    [/\b(DANFENG|DANFEN|DONFEN|DONFENG|DOMFENG|DONG\s*FENG|DONGFENG|DFLM|DFM\s+MOTOR|DFM\s+DONGFENG)\b/gi, 'DFM'],
+    [/\b(DSFK|DFK)\b/gi, 'DFSK'],
+    [/\b(YAC|JAZ|JAK|JAC\s+MOTORS)\b/gi, 'JAC'],
+    [/\b(CHERRY|CHERI|CHETY)\b/gi, 'CHERY'],
+    [/\b(CHANAGAN|CHANA|CHANGHE)\b/gi, 'CHANGAN'],
+    [/\bBRILLANCE\b/gi, 'BRILLIANCE'],
+    [/\bFOTONO\b/gi, 'FOTON'],
+    [/\b(GEELI|GEELLY|GELLY)\b/gi, 'GEELY'],
+    [/\bZOYTE\b/gi, 'ZOTYE'],
+    [/\b(SANGYONG|SANYON|SAN\s+YONG|SSANG\s+YONG)\b/gi, 'SSANGYONG'],
+    [/\b(GREATWALL|GRET\s+WALL|G\.?\s*WALL|\bGWM\b|\bGW\b)\b/gi, 'GREAT WALL'],
+    [/\b(MAXUS\s+LDV|\bLDV\b)\b/gi, 'MAXUS'],
+    [/\b(MORRIS\s+GARAGES|MG\s+MOTOR)\b/gi, 'MG'],
+    [/\bZNA\s+NISSAN\b/gi, 'ZNA'],
+    [/\bBYD\s+AUTO\b/gi, 'BYD'],
     [/\bGREAT\s+WALL\s+([3567])\b/gi, 'GREAT WALL WINGLE $1'],
     [/\bWINGLE\s*([3567])\b/gi, 'WINGLE $1'],
     [/\bMG\s*(3|5|6|350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
     [/\bTIGGO\s*([234578])\b/gi, 'TIGGO $1'],
     [/\bARRIZO\s*([357])\b/gi, 'ARRIZO $1'],
+    // Colapsar modelos alfanuméricos escritos con espacio intermedio (ej. "AX 5" -> "AX5", "CS 35" -> "CS35", "X 55" -> "X55", "JS 4" -> "JS4")
+    [/\b(AX|SX|CS|CX|JS|GS|EC|BJ|EU|CM|CV|DF|FT|RX|GX|EX)\s+(\d{1,3})\b/gi, '$1$2'],
+    [/\bA\s+(30|137|500)\b/gi, 'A$1'],
+    [/\b([JSXCHVGTMK])\s+(\d{1,3})\b/gi, '$1$2'],
     [/\b(CHERY|CHANGAN|JAC|DFM|DFSK|BAIC|BYD|LIFAN|MAXUS|FOTON|HAIMA|GEELY|JETOUR|OMODA|GREAT\s*WALL|BRILLIANCE|FAW|HAFEI|ZNA|KYC)(TIGGO|ARRIZO|CS\d+|CX\d+|A500|S\d+|J\d+|JS\d+|T\d+|X\d+|AX\d+|SX\d+|H\d+|C\d+|V\d+|G\d+|F\d+|M\d+|K\d+|L[C]|C[K]|M[K])\b/gi, '$1 $2'],
     [/\bMARCHA\s+ATR[AÁ]S\b/gi, 'REVERSA'],
     [/\bVOLEX\b/gi, 'VOLEEX'],
@@ -1229,6 +1255,165 @@ function extraerVinDesdeTexto(texto = '') {
   return match ? match[1] : '';
 }
 
+const TOKENS_NO_SUBMODELO_VEHICULO = new Set([
+  'MT', 'AT', 'CVT', 'AUT', 'MEC', '4X2', '4X4', '2WD', '4WD', 'AWD',
+  'GL', 'GLS', 'GLX', 'STD', 'DLX', 'LUX', 'LUXURY', 'COMFORT', 'ELITE', 'SPORT',
+  'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO',
+  'VVT', 'CRDI', 'HDI', 'TDI', 'TURBO', '16V', '8V', 'DOHC', 'SOHC', 'DIESEL', 'BENCINA', 'EURO4', 'EURO5', 'EURO6',
+]);
+
+/**
+ * Limpia el modelo devuelto por Boostr o Firestore (ej. "AX5 1.4" -> modelo: "AX5", motor: "1.4")
+ * aplicando las mismas reglas de normalización de `20_fitment.sql` de Luna (`soluparts-agent`).
+ */
+function limpiarModeloYExtraerMotorVehiculo({ marcaRaw = '', modeloRaw = '', motorRaw = '' }) {
+  const marcaNorm = normalizarTextoAutomotriz(String(marcaRaw || ''))
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  let modeloNorm = normalizarTextoAutomotriz(String(modeloRaw || ''))
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  let motorNorm = String(motorRaw || '').trim();
+
+  if (marcaNorm && modeloNorm.startsWith(`${marcaNorm} `)) {
+    modeloNorm = modeloNorm.slice(marcaNorm.length + 1).trim();
+  }
+
+  const cilindradasDetectadas = [];
+  const tokensLimpios = [];
+  for (const tok of modeloNorm.split(/[\s-]+/).filter(Boolean)) {
+    if (/^\d\.\d(?:T|L)?$/i.test(tok)) {
+      cilindradasDetectadas.push(tok.replace(/L$/i, ''));
+      continue;
+    }
+    if (TOKENS_NO_SUBMODELO_VEHICULO.has(tok)) {
+      continue;
+    }
+    tokensLimpios.push(tok);
+  }
+
+  const modeloFinal = tokensLimpios.join(' ').trim() || modeloNorm;
+  if (cilindradasDetectadas.length > 0) {
+    const cil = cilindradasDetectadas[0];
+    if (!motorNorm) {
+      motorNorm = cil;
+    } else if (!motorNorm.includes(cil)) {
+      motorNorm = `${cil} · ${motorNorm}`;
+    }
+  }
+
+  return {
+    marca: marcaNorm,
+    modelo: modeloFinal,
+    motor: motorNorm,
+  };
+}
+
+/**
+ * Co-Piloto en vivo conectado al cerebro de Luna (`soluparts-chat` — Conversational Analytics sobre BigQuery `v_agente_catalogo`).
+ * Permite que Repuestín aproveche el 100% del conocimiento de compatibilidad, alias y curación humana de Luna,
+ * filtrando estrictamente el resultado por el inventario vendible en FácilRepuestos (stock Santiago + Rancagua > 0, excluyendo La Serena).
+ */
+async function consultarCerebroLunaSoluparts({
+  sesionId = '',
+  textoConsulta = '',
+  vehiculo = null,
+  itemsInventario = [],
+}) {
+  const endpointLuna =
+    process.env.SOLUPARTS_CHAT_URL ||
+    'https://soluparts-chat-659398845854.southamerica-west1.run.app/chat';
+  try {
+    const partesVeh = [
+      vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA' ? vehiculo.marca : '',
+      vehiculo?.modelo || '',
+      vehiculo?.anio ? `año ${vehiculo.anio}` : '',
+      vehiculo?.patente ? `patente ${vehiculo.patente}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const consultaUpper = String(textoConsulta || '').toUpperCase();
+    const promptLuna =
+      partesVeh && (!vehiculo?.modelo || !consultaUpper.includes(String(vehiculo.modelo).toUpperCase()))
+        ? `${textoConsulta} (${partesVeh})`.trim()
+        : String(textoConsulta || '').trim();
+
+    if (!promptLuna) return { itemsEncontrados: [], respuestaLuna: '' };
+
+    const resp = await fetch(endpointLuna, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sesion: `frp-copilot-${String(sesionId || 'anon').slice(-20)}-${Date.now()}`,
+        texto: promptLuna,
+      }),
+      signal: AbortSignal.timeout(9500),
+    });
+
+    if (!resp.ok) return { itemsEncontrados: [], respuestaLuna: '' };
+    const json = await resp.json();
+    const respuestaLuna = String(json?.respuesta || '').trim();
+    if (!respuestaLuna) return { itemsEncontrados: [], respuestaLuna: '' };
+
+    const respuestaUpper = respuestaLuna.toUpperCase();
+    const skusDetectados = [];
+    const regexSku = /\b([A-Z]{2,4}-[A-Z0-9]{2,5}(?:-[A-Z0-9]{2,5}){0,2})\b/g;
+    let m;
+    while ((m = regexSku.exec(respuestaUpper)) !== null) {
+      const candSku = m[1].replace(/^FRP-SOL-/, '');
+      if (/\d/.test(candSku) && !skusDetectados.includes(candSku)) {
+        skusDetectados.push(candSku);
+      }
+    }
+
+    if (skusDetectados.length === 0) {
+      return { itemsEncontrados: [], respuestaLuna };
+    }
+
+    const itemsCandidatos = [];
+    for (const skuSol of skusDetectados) {
+      const itemMatch = itemsInventario.find(
+        (it) =>
+          it.nodoAilooId === 'soluparts' &&
+          (String(it.codigo || '').toUpperCase() === skuSol ||
+            String(it.skuPublicoFrp || '').toUpperCase() === `FRP-SOL-${skuSol}`)
+      );
+      if (!itemMatch) continue;
+      const stockSinSerena =
+        itemMatch.stockSantiago !== undefined || itemMatch.stockRancagua !== undefined
+          ? Math.max(0, Number(itemMatch.stockSantiago || 0) + Number(itemMatch.stockRancagua || 0))
+          : Number(itemMatch.stock || 0);
+      if (stockSinSerena > 0) {
+        itemsCandidatos.push(itemMatch);
+      }
+    }
+
+    // Si ya conocemos el modelo específico del cliente (ej. "AX5") y Luna devolvió varios SKUs de distintos modelos,
+    // priorizar únicamente los que coinciden con el modelo del cliente
+    const modeloBaseCliente = String(vehiculo?.modelo || '')
+      .toUpperCase()
+      .split(/[\s-]+/)
+      .filter((tok) => Boolean(tok) && !/^\d\.\d(?:T|L)?$/i.test(tok) && !TOKENS_NO_SUBMODELO_VEHICULO.has(tok))[0] || '';
+
+    if (modeloBaseCliente && itemsCandidatos.length > 1) {
+      const rxMod = new RegExp(`\\b${modeloBaseCliente}\\b`, 'i');
+      const filtradosPorModelo = itemsCandidatos.filter((it) => rxMod.test(String(it.nombre || '')));
+      if (filtradosPorModelo.length > 0) {
+        return { itemsEncontrados: filtradosPorModelo, respuestaLuna };
+      }
+    }
+
+    return { itemsEncontrados: itemsCandidatos, respuestaLuna };
+  } catch {
+    return { itemsEncontrados: [], respuestaLuna: '' };
+  }
+}
+
 /**
  * Resuelve datos del vehículo a partir de una patente o del texto normalizado del mensaje.
  */
@@ -1257,12 +1442,17 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
         .get();
       if (!snap.empty) {
         const v = snap.docs[0].data();
+        const limpioFs = limpiarModeloYExtraerMotorVehiculo({
+          marcaRaw: v.marca || '',
+          modeloRaw: v.modelo || '',
+          motorRaw: v.motor || v.version || '',
+        });
         return {
           patente: patenteDetectada,
-          marca: String(v.marca || '').toUpperCase(),
-          modelo: String(v.modelo || '').toUpperCase(),
+          marca: limpioFs.marca,
+          modelo: limpioFs.modelo,
           anio: Number(v.anio || v.año || 0) || null,
-          motor: String(v.motor || v.version || ''),
+          motor: limpioFs.motor,
           vin: vinDetectado || String(v.vin || v.chasis || ''),
           fuente: 'firestore_vehiculos',
         };
@@ -1283,12 +1473,17 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
           const json = await resp.json();
           const d = json?.data || {};
           if (d.make || d.brand) {
+            const limpioBoostr = limpiarModeloYExtraerMotorVehiculo({
+              marcaRaw: d.make || d.brand || '',
+              modeloRaw: d.model || '',
+              motorRaw: d.engine || d.version || '',
+            });
             return {
               patente: patenteDetectada,
-              marca: String(d.make || d.brand || '').toUpperCase(),
-              modelo: String(d.model || '').toUpperCase(),
+              marca: limpioBoostr.marca,
+              modelo: limpioBoostr.modelo,
               anio: Number(d.year || 0) || null,
-              motor: String(d.engine || d.version || ''),
+              motor: limpioBoostr.motor,
               vin: vinDetectado || String(d.vin || ''),
               fuente: 'boostr_api_live',
             };
@@ -1329,7 +1524,10 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
     }
   }
 
-  for (const [mod, marcaAsoc] of Object.entries(MODELOS_A_MARCA)) {
+  const entradasModelosOrdenadas = Object.entries(MODELOS_A_MARCA).sort(
+    (a, b) => b[0].length - a[0].length
+  );
+  for (const [mod, marcaAsoc] of entradasModelosOrdenadas) {
     // Evitar confundir el repuesto "múltiple de escape" / "tubo de escape" / "línea de escape" con el modelo "FORD ESCAPE"
     if (
       mod === 'ESCAPE' &&
@@ -3224,10 +3422,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
       (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
         sub.tokensRepuesto.includes('MENSULA'));
 
-    const modeloVehRaw = String(vehiculo?.modelo || '').toUpperCase().trim();
-    const modeloTokens = modeloVehRaw.split(/[\s-]+/).filter(Boolean);
+    const modeloVehRaw = normalizarTextoAutomotriz(String(vehiculo?.modelo || ''))
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    const modeloTokens = modeloVehRaw
+      .split(/[\s-]+/)
+      .filter((tok) => Boolean(tok) && !/^\d\.\d(?:T|L)?$/i.test(tok) && !TOKENS_NO_SUBMODELO_VEHICULO.has(tok));
     const modeloBaseToken = modeloTokens[0] || '';
     const modeloSubToken = modeloTokens.length > 1 ? modeloTokens[1] : '';
+    const esSoloMarcaSinModelo = Boolean(
+      vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA' && !modeloBaseToken && !vehiculo?.patente
+    );
     const equivalenciasModeloFamilia = {
       JS2: ['JS2', 'S2'],
       S2: ['S2', 'JS2'],
@@ -3621,7 +3828,41 @@ export async function ejecutarCascadaAgenteOmnicanal({
         );
       })
       .sort((a, b) => b.scoreTotal - a.scoreTotal)
-      .slice(0, pideParODos ? 2 : 1);
+      .slice(0, esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1);
+
+    // ─── CO-PILOTO EN VIVO CON EL CEREBRO DE LUNA (SOLUPARTS CONVERSATIONAL ANALYTICS) ───
+    // Si el buscador local no encontró candidatos o si el cliente solo indicó la marca sin modelo (ej. "BUSCA SET PIOLA CAMBIO DANFENG"),
+    // consultamos en tiempo real el cerebro de Luna (`soluparts-chat` sobre BigQuery `v_agente_catalogo`) para rescatar los SKUs exactos
+    // con la curación y fitment de Soluparts, filtrando estrictamente por stock real en Santiago/Rancagua.
+    if (candidatosSub.length === 0 || esSoloMarcaSinModelo) {
+      const consultaCopiloto = await consultarCerebroLunaSoluparts({
+        sesionId: sesion?.id || '',
+        textoConsulta: sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
+        vehiculo,
+        itemsInventario,
+      });
+      if (consultaCopiloto.itemsEncontrados.length > 0) {
+        const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
+        const nuevosDesdeLuna = consultaCopiloto.itemsEncontrados
+          .slice(0, limiteOpciones)
+          .map((item) => ({
+            item,
+            scoreRepuesto: 15,
+            scoreVehiculo: 10,
+            scoreTotal: 25,
+          }));
+        if (esSoloMarcaSinModelo) {
+          // Si Luna devolvió las opciones desglosadas por modelo de esa marca, priorizar la lista curada de Luna
+          candidatosSub.splice(0, candidatosSub.length, ...nuevosDesdeLuna);
+        } else {
+          for (const cLuna of nuevosDesdeLuna) {
+            if (!candidatosSub.some((c) => c.item.id === cLuna.item.id)) {
+              candidatosSub.push(cLuna);
+            }
+          }
+        }
+      }
+    }
 
     if (candidatosSub.length > 0) {
       for (const { item } of candidatosSub) {
@@ -3783,6 +4024,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ? `🔔 **Actualización en vivo de tu consulta anterior:** Confirmamos **${respuestasVivas[0].repuesto}** (\`${respuestasVivas[0].skuPublicoFrp}\`) a **$${respuestasVivas[0].precioVentaConIva.toLocaleString('es-CL')} IVA inc.**\n\n`
       : '';
 
+  const esOpcionesPorModeloSinModeloEspecifico = Boolean(
+    vehiculo?.marca &&
+      vehiculo.marca !== 'MULTIMARCA' &&
+      !vehiculo?.modelo &&
+      !vehiculo?.patente &&
+      candidatosEncontradosGlobal.length > 1 &&
+      subConsultas.length === 1
+  );
+
   // ─── RAMA A: COTIZACIÓN DIRECTA (ORQUESTADA CON AGENTES 2, 3 Y 6) ──────────
   if (accionTomada === 'cotizacion_directa') {
     const notaAprendida =
@@ -3795,11 +4045,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
         etiquetaVehiculo,
         candidatosNuevos: candidatosEncontradosGlobal,
         carritoConsolidado: carritoActual,
-        esPedidoAdicional: fusionAgente6.esPedidoAdicional,
+        esPedidoAdicional: fusionAgente6.esPedidoAdicional && !esOpcionesPorModeloSinModeloEspecifico,
         urlCarroUnificado: linksCarroCotizacion?.urlCarroUnificado || null,
         notaRespuestasPrevias,
         notaAprendida,
         comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
+        esOpcionesPorModeloSinModeloEspecifico,
+        marcaVehiculo: vehiculo?.marca || '',
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -4225,7 +4477,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
     modalidadEntrega: sesion.modalidadEntrega || null,
     pedidoActivo: sesion.pedidoActivo || null,
     flujoCompra: estadoFlujoCompra,
-    repuestoPendienteContexto: null,
+    repuestoPendienteContexto: esOpcionesPorModeloSinModeloEspecifico
+      ? {
+          tokensRepuesto: principalSub.tokensRepuesto,
+          resumenRepuesto: principalSub.resumenRepuesto,
+          textoOriginal: textoBusquedaEfectivo,
+        }
+      : null,
     confirmacionMesaWspPendiente: confirmacionMesaWspPendienteNueva,
     escalamientosAbiertos,
     solicitudesWspAbiertas,

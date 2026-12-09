@@ -121,10 +121,68 @@ const COLECCION_CRM_WSP = 'clientes_wsp_crm';
 let cacheCatalogoAgente = {
   itemsInventario: null,
   todasReglas: null,
+  palabrasPiezasCatalogo: null,
   expiraEn: 0,
   inicializadoDemo: false,
 };
 const CACHE_AGENTE_TTL_MS = 3 * 60 * 1000;
+
+/**
+ * Indexa dinámicamente todas las palabras reales de nombres de repuestos (antes de "PARA")
+ * y todos los modelos de vehículos (después de "PARA") presentes en los 3.771 productos del catálogo.
+ */
+function indexarVocabularioYModelosDesdeCatalogo(itemsInventario = []) {
+  const palabrasPiezas = new Set();
+  for (const it of itemsInventario) {
+    const raw = String(it.nombre || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\([^)]*\)/g, ' ');
+    const partesPara = raw.split(/\s+PARA\s+/);
+    const antesPara = partesPara[0] || '';
+    for (const w of antesPara.split(/[^A-Z0-9]+/)) {
+      if (w.length >= 3 && !/^\d+$/.test(w)) {
+        palabrasPiezas.add(w);
+      }
+    }
+    if (partesPara.length >= 2) {
+      const aplicacion = partesPara.slice(1).join(' / ');
+      let marcaActual = '';
+      for (const bloque of aplicacion.split('/')) {
+        const bTrim = bloque.trim();
+        if (!bTrim) continue;
+        const marcaEncontrada = MARCAS_CONOCIDAS.find(
+          (m) => bTrim === m || bTrim.startsWith(`${m} `)
+        );
+        if (marcaEncontrada) {
+          marcaActual = marcaEncontrada;
+        }
+        const restoModelos = marcaEncontrada
+          ? bTrim.slice(marcaEncontrada.length).trim()
+          : bTrim;
+        if (!marcaActual || !restoModelos) continue;
+        for (const modTok of restoModelos.split(',')) {
+          const modLimpio = modTok
+            .replace(/\b(199\d|20[0-2]\d|\d\.\d|OLD|NEW|TURBO|VVT|DIESEL|BENCINA|MT|AT)\b/g, ' ')
+            .replace(/[^A-Z0-9\s-]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const primerTok = modLimpio.split(/\s+/)[0] || '';
+          if (
+            primerTok.length >= 2 &&
+            !/^\d+$/.test(primerTok) &&
+            !MODELOS_A_MARCA[primerTok] &&
+            !palabrasPiezas.has(primerTok)
+          ) {
+            MODELOS_A_MARCA[primerTok] = marcaActual;
+          }
+        }
+      }
+    }
+  }
+  return palabrasPiezas;
+}
 
 async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
   const ahora = Date.now();
@@ -155,10 +213,13 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
         !String(it.skuPublicoFrp || '').toUpperCase().startsWith('FRP-GLB-')
     );
 
+  const palabrasPiezasCatalogo = indexarVocabularioYModelosDesdeCatalogo(itemsInventario);
+
   cacheCatalogoAgente = {
     ...cacheCatalogoAgente,
     itemsInventario,
     todasReglas,
+    palabrasPiezasCatalogo,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
   return { itemsInventario, todasReglas };
@@ -790,6 +851,15 @@ const MODELOS_A_MARCA = {
   H6: 'HAVAL',
   JOLION: 'HAVAL',
   VIGUS: 'JMC',
+  TOURING: 'JMC',
+  CARRYING: 'JMC',
+  CONQUER: 'JMC',
+  'GRAND AVENUE': 'JMC',
+  OLEY: 'FAW',
+  V60: 'FAW',
+  R7: 'FAW',
+  B30: 'FAW',
+  B50: 'FAW',
   X55: 'BAIC',
   X65: 'BAIC',
   X35: 'BAIC',
@@ -1007,11 +1077,32 @@ const STOPWORDS_BUSQUEDA = new Set([
   'QUIERO',
   'QUISIERA',
   'QUERIA',
-  ' CONSULTA ',
+  'ESTOY',
+  'ESTABA',
+  'ESTAMOS',
+  'PERO',
+  'QUEDA',
+  'QUEDAN',
+  'SOLO',
+  'SOLAMENTE',
+  'DONDE',
+  'CUANTO',
+  'PRECIO',
+  'VALOR',
   'CONSULTA',
   'CONSULTAR',
   'CONSULTO',
+  'CONSULTANDO',
   'PREGUNTAR',
+  'PREGUNTO',
+  'PREGUNTANDO',
+  'COTIZANDO',
+  'AVERIGUANDO',
+  'VIENDO',
+  'MIRANDO',
+  'TENDRIA',
+  'TENDRIAS',
+  'HABRA',
   'VER',
   'DONDE',
   'USTEDES',
@@ -1170,13 +1261,25 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bMARCHA\s+ATR[AÁ]S\b/gi, 'REVERSA'],
     [/\bVOLEX\b/gi, 'VOLEEX'],
     [/\bALVIN\b/gi, 'ALSVIN'],
-    [/\b(ARIZZO|ARISO)\b/gi, 'ARRIZO'],
+    [/\b(ARIZZO|ARISO|ERINSON|ERISON|ARISON|ARISSON)\b/gi, 'ARRIZO'],
+    [/\bSUNRISE\b/gi, 'SUNRAY'],
+    [/\bPOET\b/gi, 'POER'],
+    [/\bDANPER\b/gi, 'DAMPER'],
+    [/\bNESECITO\b/gi, 'NECESITO'],
+    [/\bQUIEROCOTIZAR\b/gi, 'QUIERO COTIZAR'],
     [/\bHAFEY\b/gi, 'HAFEI'],
     [/\bSC35\b/gi, 'CS35'],
     [/\bSC15\b/gi, 'CS15'],
     [/(\s)\.([12])(\d)\b/g, '$1$2.$3'],
     [/\b(STANDART|EST[AÁ]NDAR|STD)\b/gi, 'STANDARD'],
-    // Piezas con errores fonéticos reales en los chats y plurales compuestos
+    // Piezas con errores fonéticos reales en los chats y frases separadas ("para choque", "para cheque", "tracera", "idquerda", "valvula psv")
+    [/\bPARA\s+(?:EL\s+|LA\s+)?CH[OÓE]QUES?\b/gi, 'PARACHOQUE'],
+    [/\b(TRACER[OA]S?|TRASER[OA]S?)\b/gi, 'TRASERO'],
+    [/\b(DELANTER[OA]S?)\b/gi, 'DELANTERO'],
+    [/\b(IDQUERD[OA]S?|ISQUIERD[OA]S?|IZQUERD[OA]S?|IZQUOERD[OA]S?|IZQUIERD[OA]S?)\b/gi, 'IZQUIERDO'],
+    [/\b(DERECH[OA]S?)\b/gi, 'DERECHO'],
+    [/\bVALVULAS?\s+PSV\b/gi, 'VALVULA PCV'],
+    [/\bPSV\b/gi, 'PCV'],
     [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/gi, 'EMBRAGUE'],
     [/\b(FUJIAS|BUJIQS|BUGIAS|BUJIAS)\b/gi, 'BUJIA'],
     [/\bPISTONES\b/gi, 'PISTON'],
@@ -1291,7 +1394,9 @@ function extraerVinDesdeTexto(texto = '') {
 const TOKENS_NO_SUBMODELO_VEHICULO = new Set([
   'MT', 'AT', 'CVT', 'AUT', 'MEC', '4X2', '4X4', '2WD', '4WD', 'AWD',
   'GL', 'GLS', 'GLX', 'STD', 'DLX', 'LUX', 'LUXURY', 'COMFORT', 'ELITE', 'SPORT',
-  'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO',
+  'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO', 'PASAJEROS',
+  'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'DCAB', 'SCAB', 'DOBLE', 'CABINA', 'SIMPLE', 'BOX', 'CHASIS', 'CHASSIS',
+  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', 'GS', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
   'VVT', 'CRDI', 'HDI', 'TDI', 'TURBO', '16V', '8V', 'DOHC', 'SOHC', 'DIESEL', 'BENCINA', 'EURO4', 'EURO5', 'EURO6',
 ]);
 
@@ -1742,7 +1847,43 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
     .split(/\s+/)
     .map((tok) => tok.replace(/^[.-]+|[.-]+$/g, ''))
     .filter(Boolean);
-  const tokensRepuesto = Array.from(
+  const VOCABULARIO_ATRIBUTOS_REPUESTO = new Set([
+    'DELANTERO', 'DELANTERA', 'TRASERO', 'TRASERA', 'IZQUIERDO', 'IZQUIERDA', 'DERECHO', 'DERECHA',
+    'LH', 'RH', 'SUPERIOR', 'INFERIOR', 'EXTERIOR', 'INTERIOR', 'CENTRAL', 'LATERAL',
+    'COMPLETO', 'COMPLETA', 'KIT', 'SET', 'JUEGO', 'PAR', 'STANDARD', 'SOBREMEDIDA',
+    'MECANICO', 'MECANICA', 'HIDRAULICO', 'HIDRAULICA', 'ELECTRICO', 'ELECTRICA', 'ELECTRONICO',
+    'ALTA', 'BAJA', 'ADMISION', 'ESCAPE', 'PCV', 'EGR', 'IAC', 'ABS', 'CKP', 'CMP', 'MAP', 'MAF', 'TPS',
+    'DEPOSITO', 'TAPA', 'BASE', 'CUERPO', 'GOMA', 'SOPORTE', 'MANGUERA', 'CANERIA', 'POLEA',
+    'BRAZO', 'EXTREMO', 'PUNTA', 'COPA', 'LADO', 'CAJA', 'RUEDA', 'PUERTA', 'PORTALON', 'MALETERO',
+    'CAPOT', 'PARABRISAS', 'PARABRISA', 'LIMPIAPARABRISAS', 'ALZAVIDRIOS', 'ALZAVIDRIO', 'CALEFACCION',
+    'AIRE', 'ACONDICIONADO', 'AGUA', 'ACEITE', 'BENCINA', 'COMBUSTIBLE', 'PETROLEO', 'DIESEL',
+    'CABINA', 'POLEN', 'FRENO', 'FRENOS', 'EMBRAGUE', 'CAMBIO', 'CAMBIOS', 'SELECTORA', 'REVERSA',
+    'DIRECCION', 'DISTRIBUCION', 'PARTIDA', 'ARRANQUE', 'ALTERNADOR', 'ACCESORIOS', 'MULTICANAL',
+    'CIGUENAL', 'LEVA', 'LEVAS', 'BIELA', 'BANCADA', 'AXIAL', 'EMPUJE', 'PILOTO', 'COPILOTO',
+    'DIENTES', 'PERNOS', 'PINES', 'ESTRIAS', 'VIAS',
+  ]);
+  const palabrasCatSet = cacheCatalogoAgente.palabrasPiezasCatalogo || null;
+
+  const esTokenRepuestoValido = (tok = '') => {
+    if (!tok) return false;
+    if (/^FRP-[A-Z]{2,4}-[A-Z0-9-]+$/i.test(tok)) return true;
+    if (/^[A-Z0-9]{4,8}-[A-Z0-9]{3,8}$/i.test(tok)) return true;
+    if (/^\d+(?:\.\d+)?(?:MM|CM|PULG|W\d+)$/i.test(tok)) return true;
+    if (/^\d{5,13}$/.test(tok)) return true;
+    if (VOCABULARIO_ATRIBUTOS_REPUESTO.has(tok)) return true;
+    if (palabrasCatSet && palabrasCatSet.has(tok)) return true;
+    const sing =
+      tok.endsWith('ES') && tok.length > 4
+        ? tok.slice(0, -2)
+        : tok.endsWith('S') && tok.length > 3
+        ? tok.slice(0, -1)
+        : tok;
+    if (VOCABULARIO_ATRIBUTOS_REPUESTO.has(sing)) return true;
+    if (palabrasCatSet && palabrasCatSet.has(sing)) return true;
+    return false;
+  };
+
+  const tokensCandidatos = Array.from(
     new Set(
       tokensTodo.filter(
         (tok) =>
@@ -1753,10 +1894,18 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
       )
     )
   );
+  const tokensValidadosCatalogo = tokensCandidatos.filter(esTokenRepuestoValido);
+  const tokensRepuesto =
+    tokensValidadosCatalogo.length > 0 ? tokensValidadosCatalogo : tokensCandidatos;
+
+  // Si contiene tanto TAPABARRO como GUARDAFANGO por expansión de "GUARDABARRO", mostrar "GUARDABARRO / TAPABARRO" limpio en el resumen
+  const tokensParaResumen = tokensRepuesto.filter(
+    (t, idx, arr) => !(t === 'GUARDAFANGO' && arr.includes('TAPABARRO')) && !(t === 'LH' && arr.includes('IZQUIERDO')) && !(t === 'RH' && arr.includes('DERECHO'))
+  );
 
   const resumenRepuesto =
-    tokensRepuesto.length > 0
-      ? tokensRepuesto.slice(0, 6).join(' ')
+    tokensParaResumen.length > 0
+      ? tokensParaResumen.slice(0, 6).join(' ')
       : textoNorm.replace(/\s+/g, ' ').trim().slice(0, 70);
 
   return {
@@ -1841,9 +1990,9 @@ function detectarComunaOModalidadEntrega(texto = '') {
   const limpio = String(texto || '').trim();
   const upper = limpio.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-  // Si pregunta "¿es la única sucursal?", "¿cómo modifico la dirección?", "¿ya compré...?" o pide fotos, NO es selección de entrega
+  // Si pregunta "¿es la única sucursal?", "¿sólo disponible en La Florida?", "¿ustedes están en La Florida?", "¿cómo modifico la dirección?", "¿ya compré...?" o pide fotos, NO es selección de entrega a domicilio
   if (
-    /\b(UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|DONDE\s+ESTAN|DONDE\s+QUEDA|MODIFICAR\s+(?:LA\s+|MI\s+)?DIRECCION|CAMBIAR\s+(?:LA\s+|MI\s+)?DIRECCION|YA\s+COMPRE|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|QUE\s+HAGO\s+AQUI|MAS\s+FOTOS?)\b/.test(
+    /\b(UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|SOLO\s+(?:ESTA\s+)?DISPONIBLE\s+EN|SOLO\s+EN\s+LA\s+FLORIDA|ESTAN\s+EN\s+LA\s+FLORIDA|USTEDES\s+ESTAN|ESTAN\s+UBICADOS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|DONDE\s+ESTAN|DONDE\s+QUEDA|MODIFICAR\s+(?:LA\s+|MI\s+)?DIRECCION|CAMBIAR\s+(?:LA\s+|MI\s+)?DIRECCION|YA\s+COMPRE|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|QUE\s+HAGO\s+AQUI|MAS\s+FOTOS?)\b/.test(
       upper
     )
   ) {
@@ -2879,6 +3028,40 @@ export async function ejecutarCascadaAgenteOmnicanal({
     };
   }
 
+  // Si en el turno actual el vehículo todavía no tiene modelo (ej. en un turno anterior dijo "Cherry erinson 5 año 2017"
+  // y en este turno solo dijo "Parachoque"), recuperar el modelo desde el historial completo de mensajes del cliente en la sesión.
+  if (
+    !cambioDeVehiculoDetectado &&
+    (!vehiculo || !vehiculo.modelo) &&
+    Array.isArray(sesion?.mensajes) &&
+    sesion.mensajes.length > 0
+  ) {
+    const historialTextosCliente = sesion.mensajes
+      .filter((m) => m.autor === 'cliente' && m.texto && !/^\[Foto\b/i.test(String(m.texto).trim()))
+      .slice(-8)
+      .map((m) => String(m.texto))
+      .join(' . ');
+    if (historialTextosCliente) {
+      const vehiculoHistorial = await resolverVehiculoOmnicanal({
+        patenteInput: null,
+        textoMensaje: historialTextosCliente,
+        vehiculoActual: vehiculo || sesion.vehiculoContexto || null,
+      });
+      if (vehiculoHistorial && (vehiculoHistorial.modelo || vehiculoHistorial.marca)) {
+        vehiculo = {
+          ...(vehiculo || {}),
+          ...vehiculoHistorial,
+          marca: (vehiculo && vehiculo.marca) || vehiculoHistorial.marca,
+          modelo: (vehiculo && vehiculo.modelo) || vehiculoHistorial.modelo,
+          anio: (vehiculo && vehiculo.anio) || vehiculoHistorial.anio || null,
+          motor: (vehiculo && vehiculo.motor) || vehiculoHistorial.motor || null,
+          vin: (vehiculo && vehiculo.vin) || vehiculoHistorial.vin || null,
+          patente: (vehiculo && vehiculo.patente) || vehiculoHistorial.patente || null,
+        };
+      }
+    }
+  }
+
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
@@ -3475,10 +3658,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
     const piezasClaveEnSub = sub.tokensRepuesto.filter((t) => PIEZAS_CLAVE_NOMBRE.includes(t));
     const pideReversa = sub.tokensRepuesto.includes('REVERSA');
-    const pideIzquierdo = sub.tokensRepuesto.includes('IZQUIERDO') || sub.tokensRepuesto.includes('LH');
-    const pideDerecho = sub.tokensRepuesto.includes('DERECHO') || sub.tokensRepuesto.includes('RH');
-    const pideDelantero = sub.tokensRepuesto.includes('DELANTERO') || sub.tokensRepuesto.includes('DELANTERA');
-    const pideTrasero = sub.tokensRepuesto.includes('TRASERO') || sub.tokensRepuesto.includes('TRASERA');
+    const pideIzquierdo = sub.tokensRepuesto.some((t) => /^(IZQUIERD[OA]S?|LH|PILOTO|CONDUCTOR)$/.test(t));
+    const pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));
+    const pideDelantero = sub.tokensRepuesto.some((t) => /^DELANTER[OA]S?$/.test(t));
+    const pideTrasero = sub.tokensRepuesto.some((t) => /^TRASER[OA]S?$/.test(t));
     const pideParODos =
       !pideIzquierdo &&
       !pideDerecho &&
@@ -3756,6 +3939,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
               /\bDISTRIBUCION\b/,
             ],
           },
+          {
+            cabeza: /\bVALVULAS?\b/,
+            subtipos: [
+              /\bPCV\b/,
+              /\bADMISION\b/,
+              /\bESCAPE\b/,
+              /\bIAC\b/,
+              /\bEGR\b/,
+              /\bTERMOSTATICA\b/,
+              /\bEXPANSION\b/,
+            ],
+          },
         ];
 
         for (const reglaSub of SUBSISTEMAS_EXCLUSIVOS) {
@@ -3912,14 +4107,37 @@ export async function ejecutarCascadaAgenteOmnicanal({
           if (matchExactoBase && (!modeloSubToken || matchSubToken)) {
             scoreVehiculo += modeloSubToken ? 14 : 8;
           } else if (matchExactoBase && modeloSubToken && !matchSubToken) {
-            // El cliente especificó submodelo exacto (ej. "JOYEAR XL") y este ítem es de otro submodelo (ej. "JOYEAR X3, SX6" sin XL)
-            scoreVehiculo -= 6;
+            // Penalizar solo cuando el título del producto especifica explícitamente otro submodelo de la misma familia
+            // (ej. cliente pide "JOYEAR XL" y el ítem dice "JOYEAR X3, SX6" sin XL). Si el producto es para el modelo base general
+            // (ej. "para JMC TOURING" y Boostr devolvió "TOURING MINIBUS"), es compatible y suma puntaje.
+            const regexOtroSubmodelo = new RegExp(`\\b${modeloBaseToken}\\s+(?:X\\d|XL|S\\d+|PRO|MAX|PLUS|\\d)\\b`);
+            if (regexOtroSubmodelo.test(nombreItemNorm)) {
+              scoreVehiculo -= 6;
+            } else {
+              scoreVehiculo += 8;
+            }
           } else if (matchFamilia) {
             scoreVehiculo += 5;
           } else if (!marcasItem.includes('MULTIMARCA')) {
             // Si el cliente especificó modelo (ej. JAC A137) y el producto NO coincide con ese modelo ni su familia (ej. es de JAC S2),
             // penalizar fuertemente incluso cuando modelosCompatibles viene vacío y el modelo solo está en el título.
             scoreVehiculo -= 12;
+          }
+        }
+
+        // Si el vehículo tiene cilindrada (ej. "1.6") y hay variantes por motor en el título (ej. "KONECT 1.5" vs "KONECT 1.6"),
+        // premiar la cilindrada exacta y despriorizar la otra cilindrada.
+        const matchCilindradaVeh = String(vehiculo?.motor || '').match(/\b(\d\.\d)\b/);
+        if (matchCilindradaVeh) {
+          const cilVeh = matchCilindradaVeh[1];
+          const cilEscapada = cilVeh.replace('.', '\\.');
+          const itemTieneCilVeh = new RegExp(`\\b${cilEscapada}(?:T|L)?\\b`).test(nombreItemNorm);
+          const itemTieneOtraCil =
+            /\b[123]\.\d(?:T|L)?\b/.test(nombreItemNorm) && !itemTieneCilVeh;
+          if (itemTieneCilVeh) {
+            scoreVehiculo += 5;
+          } else if (itemTieneOtraCil) {
+            scoreVehiculo -= 4;
           }
         }
 
@@ -4638,24 +4856,6 @@ const VENTANA_ACTIVA_24H_MS = 7 * 24 * 60 * 60 * 1000;
 router.get('/sesiones', async (req, res, next) => {
   try {
     await asegurarDatosInicialesAgente();
-
-  // Auto-recuperar vehículo y carrito desde la traza reciente de `sesion.mensajes` si por concurrencia en ráfaga quedaron vacíos en el nivel raíz
-  if (Array.isArray(sesion?.mensajes) && sesion.mensajes.length > 0) {
-    if (!sesion.vehiculoContexto) {
-      const msgVeh = [...sesion.mensajes].reverse().find((m) => m.trazaCascada?.vehiculoDetectado);
-      if (msgVeh?.trazaCascada?.vehiculoDetectado) {
-        sesion = { ...sesion, vehiculoContexto: msgVeh.trazaCascada.vehiculoDetectado };
-      }
-    }
-    if (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) {
-      const msgCar = [...sesion.mensajes]
-        .reverse()
-        .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0);
-      if (msgCar?.trazaCascada?.candidatosInventario) {
-        sesion = { ...sesion, carritoCotizado: msgCar.trazaCascada.candidatosInventario };
-      }
-    }
-  }
     const snap = await db.collection(COLECCION_SESIONES_AGENTE).get();
     const ahoraMs = Date.now();
 

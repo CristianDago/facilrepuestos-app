@@ -1267,6 +1267,14 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
                 ''
             ).trim();
 
+            const labels = (resp0.labelAnnotations || [])
+              .map((l) => String(l.description || '').toLowerCase())
+              .join(' ');
+            const esPiezaMecanica =
+              /\b(auto\s*part|engine|vehicle|motor|pipe|hose|cylinder|brake|clutch|pump|valve|metal|aluminum|steel|casting|sump|pan|machinery|automotive|bumper|headlamp|grille|radiator)\b/i.test(
+                labels
+              ) || Boolean(ctxRepStr);
+
             if (textoOcr) {
               // Primero verificar si es una foto/captura de nuestra propia página web `facilrepuestos.cl` (ej. mostrando SKU FRP-SOL-MAN-079 o "AÑADIR AL CARRITO")
               const matchSkuFrpOcr = textoOcr.match(/\b(FRP-[A-Z]{2,4}-[A-Z0-9-]+)\b/i);
@@ -1307,43 +1315,81 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
                     extraidoPadron.patenteDetectada ||
                     extraidoPadron.vinDetectado
                 );
-                const resumenOcr = tieneDatosPadron
-                  ? `Padrón / Documento: ${[
-                      extraidoPadron.marcaVehiculo,
-                      extraidoPadron.modeloVehiculo,
-                      extraidoPadron.anioVehiculo ? `año ${extraidoPadron.anioVehiculo}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}${
-                      extraidoPadron.patenteDetectada ? `, Patente ${extraidoPadron.patenteDetectada}` : ''
-                    }${extraidoPadron.motorVehiculo ? `, Motor ${extraidoPadron.motorVehiculo}` : ''}${
-                      extraidoPadron.vinDetectado ? `, Chasis/VIN ${extraidoPadron.vinDetectado}` : ''
-                    }`
-                  : textoOcr.replace(/\s+/g, ' ').slice(0, 180);
+                const ocrLimpio = textoOcr.replace(/\s+/g, ' ').trim();
+                const esCodigoGrabadoCorto =
+                  !tieneDatosPadron &&
+                  ocrLimpio.length <= 28 &&
+                  /^[A-Z0-9\s./_-]+$/i.test(ocrLimpio) &&
+                  /\d{4,}/.test(ocrLimpio);
 
-                parsed = {
-                  transcripcionAudio: '',
-                  repuestoDetectado: '',
-                  codigoOemDetectado: '',
-                  patenteDetectada: extraidoPadron.patenteDetectada,
-                  vinDetectado: extraidoPadron.vinDetectado,
-                  marcaVehiculo: extraidoPadron.marcaVehiculo,
-                  modeloVehiculo: extraidoPadron.modeloVehiculo,
-                  anioVehiculo: extraidoPadron.anioVehiculo,
-                  motorVehiculo: extraidoPadron.motorVehiculo,
-                  descripcionVisual: resumenOcr,
-                  textoSintetizadoBusqueda: '',
-                };
+                if (tieneDatosPadron) {
+                  const resumenOcr = `Padrón / Documento: ${[
+                    extraidoPadron.marcaVehiculo,
+                    extraidoPadron.modeloVehiculo,
+                    extraidoPadron.anioVehiculo ? `año ${extraidoPadron.anioVehiculo}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}${
+                    extraidoPadron.patenteDetectada ? `, Patente ${extraidoPadron.patenteDetectada}` : ''
+                  }${extraidoPadron.motorVehiculo ? `, Motor ${extraidoPadron.motorVehiculo}` : ''}${
+                    extraidoPadron.vinDetectado ? `, Chasis/VIN ${extraidoPadron.vinDetectado}` : ''
+                  }`;
+
+                  parsed = {
+                    transcripcionAudio: '',
+                    repuestoDetectado: '',
+                    codigoOemDetectado: '',
+                    patenteDetectada: extraidoPadron.patenteDetectada,
+                    vinDetectado: extraidoPadron.vinDetectado,
+                    marcaVehiculo: extraidoPadron.marcaVehiculo,
+                    modeloVehiculo: extraidoPadron.modeloVehiculo,
+                    anioVehiculo: extraidoPadron.anioVehiculo,
+                    motorVehiculo: extraidoPadron.motorVehiculo,
+                    descripcionVisual: resumenOcr,
+                    textoSintetizadoBusqueda: '',
+                  };
+                } else if (esPiezaMecanica || esCodigoGrabadoCorto) {
+                  // Es una foto de muestra física de pieza mecánica (ej. cárter de aluminio roto con número de fundición "1024166" grabado)
+                  const piezaNombre = ctxRepStr
+                    ? ctxRepStr.split(/\s+PARA\s+/i)[0].trim()
+                    : '';
+                  const descPieza = piezaNombre
+                    ? `Muestra física de ${piezaNombre}${esCodigoGrabadoCorto ? ` (código grabado en pieza: ${ocrLimpio})` : ''}`
+                    : `Muestra física de pieza mecánica metálica${esCodigoGrabadoCorto ? ` (código grabado en pieza: ${ocrLimpio})` : ''}`;
+
+                  parsed = {
+                    transcripcionAudio: '',
+                    repuestoDetectado: piezaNombre || '',
+                    codigoOemDetectado: esCodigoGrabadoCorto ? ocrLimpio : '',
+                    patenteDetectada: '',
+                    vinDetectado: '',
+                    marcaVehiculo: '',
+                    modeloVehiculo: '',
+                    anioVehiculo: '',
+                    motorVehiculo: '',
+                    descripcionVisual: descPieza,
+                    textoSintetizadoBusqueda: [piezaNombre, esCodigoGrabadoCorto ? ocrLimpio : '']
+                      .filter(Boolean)
+                      .join(' '),
+                  };
+                } else {
+                  parsed = {
+                    transcripcionAudio: '',
+                    repuestoDetectado: '',
+                    codigoOemDetectado: '',
+                    patenteDetectada: '',
+                    vinDetectado: '',
+                    marcaVehiculo: '',
+                    modeloVehiculo: '',
+                    anioVehiculo: '',
+                    motorVehiculo: '',
+                    descripcionVisual: ocrLimpio.slice(0, 180),
+                    textoSintetizadoBusqueda: '',
+                  };
+                }
               }
             } else {
               // Es una foto de pieza mecánica sin texto impreso (ej. bomba de embrague instalada bajo el capot)
-              const labels = (resp0.labelAnnotations || [])
-                .map((l) => String(l.description || '').toLowerCase())
-                .join(' ');
-              const esPiezaMecanica =
-                /\b(auto\s*part|engine|vehicle|motor|pipe|hose|cylinder|brake|clutch|pump|valve|metal|machinery|automotive)\b/i.test(
-                  labels
-                ) || Boolean(ctxRepStr);
               if (esPiezaMecanica) {
                 const piezaCtx = ctxRepStr || 'Pieza mecánica en vehículo';
                 parsed = {

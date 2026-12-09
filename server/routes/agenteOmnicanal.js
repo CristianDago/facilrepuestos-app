@@ -1252,6 +1252,14 @@ function extraerPatenteDesdeTexto(texto = '') {
     return candidata;
   }
 
+  // Soportar patentes chilenas escritas con espacio entre pares de consonantes (ej. "LG DF21", "LG DF 21", "LG-DF-21")
+  const modernaSeparada = limpio.match(
+    /\b([B-DF-HJ-NP-TV-Z]{2})[-\s·]+([B-DF-HJ-NP-TV-Z]{2})[-\s·]?(\d{2})\b/
+  );
+  if (modernaSeparada) {
+    return `${modernaSeparada[1]}${modernaSeparada[2]}${modernaSeparada[3]}`;
+  }
+
   return null;
 }
 
@@ -2255,6 +2263,24 @@ export async function ejecutarCascadaAgenteOmnicanal({
 }) {
   await asegurarDatosInicialesAgente();
 
+  // Auto-recuperar vehículo y carrito desde la traza reciente de `sesion.mensajes` si por concurrencia en ráfaga quedaron vacíos en el nivel raíz
+  if (Array.isArray(sesion?.mensajes) && sesion.mensajes.length > 0) {
+    if (!sesion.vehiculoContexto) {
+      const msgVeh = [...sesion.mensajes].reverse().find((m) => m.trazaCascada?.vehiculoDetectado);
+      if (msgVeh?.trazaCascada?.vehiculoDetectado) {
+        sesion = { ...sesion, vehiculoContexto: msgVeh.trazaCascada.vehiculoDetectado };
+      }
+    }
+    if (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) {
+      const msgCar = [...sesion.mensajes]
+        .reverse()
+        .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0);
+      if (msgCar?.trazaCascada?.candidatosInventario) {
+        sesion = { ...sesion, carritoCotizado: msgCar.trazaCascada.candidatosInventario };
+      }
+    }
+  }
+
   // Si el cliente envió una foto en este turno (o escribe "ahí sale la descripción del modelo" refiriéndose a una foto reciente)
   // y aún no viene escaneada, invocar en caliente al lector multimodal Agente 1 (Gemini Vision + Cloud Vision OCR)
   let vehiculoFotoEfectivo = vehiculoExtraidoFoto || null;
@@ -2303,6 +2329,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       .replace(/\[Adjunto enviado por WhatsApp\]/gi, '')
       .replace(/📷\s*\[Fotograf[ií]a enviada por WhatsApp\]/gi, '')
       .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+instalada\s+en\s+el\s+veh[ií]culo\s+correspondiente\s+a\s+/i, '')
+      .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+de\s+/i, '')
       .replace(/^📷\s*/i, '')
       .replace(/^🎙️\s*"|"\s*$/g, '')
       .trim();
@@ -3165,7 +3192,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         : '';
       const mencionaDrMotors = /\bDR\.?\s*MOTORS?\b/i.test(textoBruto);
       const preguntaPagoOnlineVsTienda =
-        /\b(PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|RETIRAR\s+ENSEGUIDA)\b/i.test(
+        /\b(PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|PAGAR\s+(?:ALL[AÁ]|AYA|ACA|PRESENCIAL|AL\s+RETIRAR)|CANCELAR\s+(?:ALL[AÁ]|AYA|ACA|EN\s+TIENDA|EN\s+EL\s+LOCAL|PRESENCIAL|AL\s+RETIRAR)|RETIRAR\s+PRESENCIAL|RETIRAR\s+ENSEGUIDA)\b/i.test(
           textoBruto
         );
       const prefijoDrMotors = mencionaDrMotors
@@ -4535,6 +4562,24 @@ const VENTANA_ACTIVA_24H_MS = 7 * 24 * 60 * 60 * 1000;
 router.get('/sesiones', async (req, res, next) => {
   try {
     await asegurarDatosInicialesAgente();
+
+  // Auto-recuperar vehículo y carrito desde la traza reciente de `sesion.mensajes` si por concurrencia en ráfaga quedaron vacíos en el nivel raíz
+  if (Array.isArray(sesion?.mensajes) && sesion.mensajes.length > 0) {
+    if (!sesion.vehiculoContexto) {
+      const msgVeh = [...sesion.mensajes].reverse().find((m) => m.trazaCascada?.vehiculoDetectado);
+      if (msgVeh?.trazaCascada?.vehiculoDetectado) {
+        sesion = { ...sesion, vehiculoContexto: msgVeh.trazaCascada.vehiculoDetectado };
+      }
+    }
+    if (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) {
+      const msgCar = [...sesion.mensajes]
+        .reverse()
+        .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0);
+      if (msgCar?.trazaCascada?.candidatosInventario) {
+        sesion = { ...sesion, carritoCotizado: msgCar.trazaCascada.candidatosInventario };
+      }
+    }
+  }
     const snap = await db.collection(COLECCION_SESIONES_AGENTE).get();
     const ahoraMs = Date.now();
 
@@ -6165,15 +6210,34 @@ export async function manejarWebhookPostMeta(req, res) {
         });
         if (imgDesc?.dataUri) {
           fotoUrlCliente = imgDesc.dataUri;
+          const ultMsgConTraza = [...(sesion?.mensajes || [])]
+            .reverse()
+            .find((m) => m.trazaCascada?.candidatosInventario?.length > 0 || m.trazaCascada?.vehiculoDetectado);
+          const ultCandHistorial =
+            ultMsgConTraza?.trazaCascada?.candidatosInventario?.[0]?.nombre ||
+            ultMsgConTraza?.trazaCascada?.subConsultasDetectadas?.[0] ||
+            '';
+          const ultMsgClienteTexto = [...(sesion?.mensajes || [])]
+            .reverse()
+            .find((m) => m.autor === 'cliente' && m.texto && !String(m.texto).startsWith('📷'))?.texto || '';
+          const repuestoInferidoMsgPrevio = ultMsgClienteTexto
+            ? extraerRepuestoYCategoria(ultMsgClienteTexto, sesion?.vehiculoContexto || null).resumenRepuesto
+            : '';
           const repuestoCtxWsp =
             sesion?.carritoCotizado?.[sesion.carritoCotizado.length - 1]?.nombre ||
             sesion?.repuestoPendienteContexto?.resumenRepuesto ||
+            ultCandHistorial ||
+            repuestoInferidoMsgPrevio ||
             '';
+          const vehiculoCtxWsp =
+            sesion?.vehiculoContexto ||
+            ultMsgConTraza?.trazaCascada?.vehiculoDetectado ||
+            null;
           const analisisImgCli = await analizarMultimediaClienteAgente1({
             mensajeTexto: textoEntrante || '',
             imagenBase64: imgDesc.base64,
             imagenMimeType: imgDesc.mimeType || 'image/jpeg',
-            vehiculoContexto: sesion?.vehiculoContexto || null,
+            vehiculoContexto: vehiculoCtxWsp,
             repuestoContexto: repuestoCtxWsp,
           }).catch(() => null);
           if (analisisImgCli) {
@@ -6324,6 +6388,7 @@ export async function manejarWebhookPostMeta(req, res) {
       .map((m) => {
         const txt = String(m.texto || '')
           .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+instalada\s+en\s+el\s+veh[ií]culo\s+correspondiente\s+a\s+/i, '')
+      .replace(/^(?:📷\s*)?Muestra\s+f[ií]sica\s+de\s+/i, '')
           .replace(/^📷\s*/i, '')
           .replace(/^🎙️\s*"|"\s*$/g, '')
           .trim();
@@ -6443,9 +6508,33 @@ export async function manejarWebhookPostMeta(req, res) {
     };
 
     const mensajesActualizados = [...mensajesBasePost, msgAgente];
+    const dataPostCascada = snapPostCascada?.exists ? snapPostCascada.data() || {} : {};
+    const ultTrazaConVehiculo = [...mensajesBasePost]
+      .reverse()
+      .find((m) => m.trazaCascada?.vehiculoDetectado)?.trazaCascada?.vehiculoDetectado || null;
+    const ultTrazaConCarrito = [...mensajesBasePost]
+      .reverse()
+      .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0)
+      ?.trazaCascada?.candidatosInventario || [];
+
     const vehiculoContexto = resultadoCascada.reiniciarVehiculo
       ? null
-      : resultadoCascada.vehiculoDetectado || sesionFresca.vehiculoContexto || null;
+      : resultadoCascada.vehiculoDetectado ||
+        dataPostCascada.vehiculoContexto ||
+        sesionFresca.vehiculoContexto ||
+        ultTrazaConVehiculo ||
+        null;
+    const carritoEfectivoGuardar =
+      resultadoCascada.reiniciarVehiculo
+        ? []
+        : Array.isArray(resultadoCascada.carritoCotizado) && resultadoCascada.carritoCotizado.length > 0
+        ? resultadoCascada.carritoCotizado
+        : Array.isArray(dataPostCascada.carritoCotizado) && dataPostCascada.carritoCotizado.length > 0
+        ? dataPostCascada.carritoCotizado
+        : Array.isArray(sesionFresca.carritoCotizado) && sesionFresca.carritoCotizado.length > 0
+        ? sesionFresca.carritoCotizado
+        : ultTrazaConCarrito;
+
     const camposActualizados = {
       estado: 'activa',
       archivadaEnBandeja: false,
@@ -6454,7 +6543,7 @@ export async function manejarWebhookPostMeta(req, res) {
       phoneNumberIdMeta:
         buffer.phoneNumberIdReceptor || sesionFresca.phoneNumberIdMeta || null,
       vehiculoContexto,
-      carritoCotizado: resultadoCascada.carritoCotizado ?? sesionFresca.carritoCotizado ?? [],
+      carritoCotizado: carritoEfectivoGuardar,
       comunaCliente: resultadoCascada.comunaCliente ?? sesionFresca.comunaCliente ?? null,
       modalidadEntrega: resultadoCascada.modalidadEntrega ?? sesionFresca.modalidadEntrega ?? null,
       pedidoActivo: resultadoCascada.pedidoActivo ?? sesionFresca.pedidoActivo ?? null,

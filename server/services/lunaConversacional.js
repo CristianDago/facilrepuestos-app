@@ -610,9 +610,9 @@ export function clasificarIntencionConversacional({
     return { tipo: 'CONSULTA_RETIRO_DESPACHO' };
   }
 
-  // 8. Preguntas de horario, sucursal / tienda física, dirección (ej. "Ustedes están ubicados en La Florida donde Dr. Motors", "¿debo pagar online o puedo pagar en tienda?") o garantías
+  // 8. Preguntas de horario, sucursal / tienda física, dirección (ej. "Ustedes están ubicados en La Florida donde Dr. Motors", "¿debo pagar online o puedo pagar en tienda?", "¿se puede retirar presencial y cancelar allá?") o garantías
   const esPreguntaExplicitaSucursalOPagoTienda =
-    /\b(USTEDES\s+ESTAN\s+UBICADOS|ESTAN\s+UBICADOS\s+EN|DONDE\s+DR\.?\s*MOTORS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|RETIRAR\s+ENSEGUIDA|(?:CUAL\s+ES|DAME|MANDAME|ENVIAME)\s+LA\s+DIRECCION)\b/.test(
+    /\b(USTEDES\s+ESTAN\s+UBICADOS|ESTAN\s+UBICADOS\s+EN|DONDE\s+DR\.?\s*MOTORS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|PAGAR\s+(?:ALLA|AYA|ACA|PRESENCIAL|AL\s+RETIRAR)|CANCELAR\s+(?:ALLA|AYA|ACA|EN\s+TIENDA|EN\s+EL\s+LOCAL|PRESENCIAL|AL\s+RETIRAR)|RETIRAR\s+PRESENCIAL|RETIRAR\s+ENSEGUIDA|(?:CUAL\s+ES|DAME|MANDAME|ENVIAME)\s+LA\s+DIRECCION)\b/.test(
       limpio
     );
   if (esPreguntaExplicitaSucursalOPagoTienda && !tieneFoto) {

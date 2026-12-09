@@ -1009,9 +1009,18 @@ const STOPWORDS_BUSQUEDA = new Set([
   'PREGUNTAR',
   'VER',
   'DONDE',
+  'USTEDES',
+  'USTED',
   'UBICADOS',
+  'UBICADO',
+  'UBICADA',
   'UBICACION',
   'DIRECCION',
+  'FLORIDA',
+  'ENRIQUE',
+  'OLIVARES',
+  'DR',
+  'MOTORS',
   'HORARIO',
   'ATIENDEN',
   'AYUDA',
@@ -3154,12 +3163,23 @@ export async function ejecutarCascadaAgenteOmnicanal({
       const nomItemSuc = ultItemSuc
         ? formatearNombreProductoParaVehiculoCliente(ultItemSuc.nombre)
         : '';
+      const mencionaDrMotors = /\bDR\.?\s*MOTORS?\b/i.test(textoBruto);
+      const preguntaPagoOnlineVsTienda =
+        /\b(PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|RETIRAR\s+ENSEGUIDA)\b/i.test(
+          textoBruto
+        );
+      const prefijoDrMotors = mencionaDrMotors
+        ? `¡Sí! Nuestro punto de retiro está ubicado en **Enrique Olivares 224, La Florida** (en la misma ubicación de **Dr. Motors**). 📍\n`
+        : '';
+      const aclaracionPagoPreviaCoordinacion = preguntaPagoOnlineVsTienda
+        ? `Sí, **la compra y el pago se realizan primero online en nuestra web** y luego retiras en nuestro punto de entrega de **Enrique Olivares 224, La Florida** (no realizamos cobro ni entrega inmediata en mesón sin compra previa, ya que al confirmar tu compra trasladamos el repuesto desde nuestras bodegas en Santiago para dejártelo listo a tu nombre). 📦\n`
+        : `${prefijoDrMotors}En **facilrepuestos.cl** operamos conectados con **múltiples bodegas en Santiago**, por lo que **todo repuesto se entrega con previa compra online y coordinación** en nuestro punto de retiro (**Enrique Olivares 224, La Florida**) o vía despacho a domicilio (así dejamos tu pieza trasladada y reservada a tu nombre antes de que vayas). 📦\n`;
       hechoBase =
         carritoActual.length > 0
-          ? `En **facilrepuestos.cl** no somos una tienda tradicional de venta de repuestos en mesón: operamos conectados con **múltiples bodegas en Santiago**, por lo que **todo repuesto se entrega con previa compra y coordinación** (así dejamos tu pieza reservada y lista a tu nombre antes de que vayas). 📦\n` +
-            `• **Punto de retiro sin costo (Enrique Olivares 224, La Florida):** ${promSuc.textoRetiroCarrito}.\n` +
-            `👉 Para coordinar el retiro o despacho de tu **${nomItemSuc || 'repuesto'}** (\`${ultItemSuc?.skuPublicoFrp || ''}\`), realiza la compra directo aquí: ${ultItemSuc?.urlProductoWoo || 'https://facilrepuestos.cl'}`
-          : `En **facilrepuestos.cl** no somos una tienda tradicional de venta de repuestos en mesón: contamos con **múltiples bodegas en Santiago** y **todo se entrega con previa compra y coordinación** en nuestro punto de retiro (**Enrique Olivares 224, La Florida, Santiago**) o vía despacho a domicilio en Santiago y regiones. 📦`;
+          ? `${aclaracionPagoPreviaCoordinacion}` +
+            `• **Horario estimado de retiro (Enrique Olivares 224, La Florida):** ${promSuc.textoRetiroCarrito}.\n` +
+            `👉 Para reservar tu unidad y coordinar el retiro o despacho de tu **${nomItemSuc || 'repuesto'}** (\`${ultItemSuc?.skuPublicoFrp || ''}\`), realiza la compra directo aquí: ${ultItemSuc?.urlProductoWoo || 'https://facilrepuestos.cl'}`
+          : `${aclaracionPagoPreviaCoordinacion}`;
     } else if (clasificacion.tipo === 'SOLO_VEHICULO_SIN_REPUESTO') {
       accionTomadaConv = 'vehiculo_identificado_esperando_repuesto';
       hechoBase = construirRespuestaAgente1Recepcion({

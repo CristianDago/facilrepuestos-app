@@ -419,18 +419,26 @@ export function contieneRepuestoRealOCodigo(textoBruto = '', tokensRepuesto = []
   for (const tok of todosCandidatos) {
     const limpio = tok.replace(/[^A-Z0-9]/g, '');
     if (!limpio) continue;
-    // Ignorar la palabra "MOTOR" solo cuando el cliente está indicando cilindrada (ej. "motor 1.5" o "motor 2.0")
-    if (limpio === 'MOTOR' && /\bMOTOR\s+\d\.\d\b/.test(upper)) {
+    // Ignorar la palabra "MOTOR" cuando el cliente indica cilindrada (ej. "motor 1.5") o cuando dice "MOTORS" por nombre de taller/marca (ej. "Dr. Motors", "JAC Motors")
+    if (
+      limpio === 'MOTORS' ||
+      (limpio === 'MOTOR' && (/\bMOTOR\s+\d\.\d\b/.test(upper) || /\bDR\.?\s*MOTORS?\b/.test(upper)))
+    ) {
       continue;
     }
     if (PALABRAS_CLAVE_PIEZAS_REALES.has(limpio)) {
       return true;
     }
-    // Plurales simples (ej. TERMINALES -> TERMINAL, BUJES -> BUJE)
+    // Plurales simples en español: palabras terminadas en consonante pluralizan con -ES (MOTORES -> MOTOR, TERMINALES -> TERMINAL);
+    // palabras terminadas en vocal pluralizan con -S (BUJES -> BUJE, BOMBAS -> BOMBA). Esto evita que el inglés "MOTORS" ("Dr. Motors") se confunda con "MOTOR".
     if (limpio.endsWith('ES') && PALABRAS_CLAVE_PIEZAS_REALES.has(limpio.slice(0, -2))) {
       return true;
     }
-    if (limpio.endsWith('S') && PALABRAS_CLAVE_PIEZAS_REALES.has(limpio.slice(0, -1))) {
+    if (
+      limpio.endsWith('S') &&
+      /[AEIOU]$/.test(limpio.slice(0, -1)) &&
+      PALABRAS_CLAVE_PIEZAS_REALES.has(limpio.slice(0, -1))
+    ) {
       return true;
     }
   }
@@ -602,7 +610,15 @@ export function clasificarIntencionConversacional({
     return { tipo: 'CONSULTA_RETIRO_DESPACHO' };
   }
 
-  // 8. Preguntas de horario, sucursal / tienda física o garantías (sin pedir repuesto nuevo)
+  // 8. Preguntas de horario, sucursal / tienda física, dirección (ej. "Ustedes están ubicados en La Florida donde Dr. Motors", "¿debo pagar online o puedo pagar en tienda?") o garantías
+  const esPreguntaExplicitaSucursalOPagoTienda =
+    /\b(USTEDES\s+ESTAN\s+UBICADOS|ESTAN\s+UBICADOS\s+EN|DONDE\s+DR\.?\s*MOTORS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|PAGAR\s+ON\s*LINE|PAGAR\s+ONLINE|PAGAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|RETIRAR\s+ENSEGUIDA|(?:CUAL\s+ES|DAME|MANDAME|ENVIAME)\s+LA\s+DIRECCION)\b/.test(
+      limpio
+    );
+  if (esPreguntaExplicitaSucursalOPagoTienda && !tieneFoto) {
+    return { tipo: 'CONSULTA_SUCURSAL' };
+  }
+
   if (!tienePiezaEnMensaje && !tieneFoto) {
     if (/\b(GARANTIA|GARANTIAS|DEVOLUCION|DEVOLUCIONES|CAMBIO|CAMBIOS)\b/.test(limpio)) {
       return { tipo: 'CONSULTA_GARANTIAS' };
@@ -615,7 +631,7 @@ export function clasificarIntencionConversacional({
       return { tipo: 'CONSULTA_HORARIO' };
     }
     if (
-      /\b(DONDE\s+ESTAN|DONDE\s+QUEDA|DONDE\s+PUEDO\s+IR|IR\s+A\s+COMPRAR|COMPRAR\s+(?:DE\s+)?(?:MANERA|FORMA)\s+FISICA|COMPRAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|COMPRAR\s+PRESENCIAL|MANERA\s+FISICA|TIENDA\s+FISICA|UBICACION|UBICADOS|SUCURSAL|SUCURSALES|UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|COMO\s+LLEGO|LA\s+FLORIDA|ENRIQUE\s+OLIVARES)\b/.test(
+      /\b(DONDE\s+ESTAN|DONDE\s+QUEDA|DONDE\s+PUEDO\s+IR|IR\s+A\s+COMPRAR|COMPRAR\s+(?:DE\s+)?(?:MANERA|FORMA)\s+FISICA|COMPRAR\s+EN\s+(?:LA\s+)?(?:TIENDA|SUCURSAL|LOCAL|MESON)|COMPRAR\s+PRESENCIAL|MANERA\s+FISICA|TIENDA\s+FISICA|UBICACION|UBICADOS|DIRECCION|SUCURSAL|SUCURSALES|UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|COMO\s+LLEGO|LA\s+FLORIDA|ENRIQUE\s+OLIVARES)\b/.test(
         limpio
       )
     ) {

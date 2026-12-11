@@ -172,6 +172,8 @@ function indexarVocabularioYModelosDesdeCatalogo(itemsInventario = []) {
           if (
             primerTok.length >= 2 &&
             !/^\d+$/.test(primerTok) &&
+            !MARCAS_CONOCIDAS.includes(primerTok) &&
+            !TOKENS_NO_SUBMODELO_VEHICULO.has(primerTok) &&
             !MODELOS_A_MARCA[primerTok] &&
             !palabrasPiezas.has(primerTok)
           ) {

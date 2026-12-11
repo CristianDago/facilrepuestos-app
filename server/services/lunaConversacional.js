@@ -158,35 +158,64 @@ export function detectarCambioOConsultaAnioVehiculo(
   };
 }
 
+function normalizarOrtografiaNluAgente1(texto = '') {
+  return String(texto || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\bPARA\s+(?:EL\s+|LA\s+)?CH[OÓE]QUES?\b/g, 'PARACHOQUE')
+    .replace(/\b(ARACHOQUES?|PARACHOQUES?|PARACHOQ|PARACHOQE)\b/g, 'PARACHOQUE')
+    .replace(/\bNIEBLINEROS?\b/g, 'NEBLINERO')
+    .replace(/\b(TRACER[OA]S?|TRASER[OA]S?)\b/g, 'TRASERO')
+    .replace(/\b(DELANTER[OA]S?)\b/g, 'DELANTERO')
+    .replace(/\b(IDQUERD[OA]S?|ISQUIERD[OA]S?|IZQUERD[OA]S?|IZQUOERD[OA]S?|IZQUIERD[OA]S?)\b/g, 'IZQUIERDO')
+    .replace(/\b(DERECH[OA]S?)\b/g, 'DERECHO')
+    .replace(/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/g, 'EMBRAGUE')
+    .replace(/\b(GUARDABARROS?|GUARDAFANGOS?)\b/g, 'TAPABARRO')
+    .replace(/\bVALVULAS?\s+PSV\b/g, 'VALVULA PCV');
+}
+
 /**
- * Extrae la pieza base activa en la conversación (ej. "PARACHOQUE", "OPTICO", "PASTILLAS")
- * para que si el cliente dice solo "delantero" o "y el trasero?" se combine con esa pieza.
+ * Extrae la pieza base activa en la conversación (ej. "PARACHOQUE", "OPTICO", "PASTILLAS", "ALTERNADOR", "AXIAL")
+ * para que si el cliente dice solo "delantero", "y la izquierda trasera", "pero necesito el derecho y del modelo 580"
+ * o "pero de la 1.2", se combine automáticamente con esa pieza activa sin perder el hilo.
  */
-function obtenerPiezaBaseActivaEnSesion(sesion = {}) {
-  const PIEZAS_CON_POSICION = [
-    'PARACHOQUE', 'OPTICO', 'FOCO', 'NEBLINERO', 'MENSULA', 'TAPABARRO', 'ESPEJO',
-    'AMORTIGUADOR', 'BANDEJA', 'CAZOLETA', 'ESPIRAL', 'PASTILLAS', 'DISCO',
-    'RODAMIENTO', 'MAZA', 'HOMOCINETICA', 'TERMINAL', 'AXIAL', 'BIELETA', 'ROTULA',
-    'SOPORTE', 'MANILLA', 'PLUMILLA', 'BALATA', 'TAMBOR', 'CALIPER',
+export function obtenerPiezaBaseActivaEnSesion(sesion = {}) {
+  const PIEZAS_BASE_PRIORITARIAS = [
+    'PARACHOQUE', 'OPTICO', 'FOCO', 'FAROL', 'NEBLINERO', 'MENSULA', 'TAPABARRO', 'ESPEJO',
+    'AMORTIGUADOR', 'BANDEJA', 'CAZOLETA', 'ESPIRAL', 'PASTILLAS', 'DISCO', 'TAMBOR', 'BALATA', 'CALIPER',
+    'RODAMIENTO', 'MAZA', 'HOMOCINETICA', 'TERMINAL', 'AXIAL', 'BIELETA', 'ROTULA', 'CREMALLERA',
+    'ALTERNADOR', 'RADIADOR', 'CONDENSADOR', 'ELECTROVENTILADOR', 'TERMOSTATO', 'CARTER', 'CULATA',
+    'EMPAQUETADURA', 'SOPORTE', 'MANILLA', 'PLUMILLA', 'BOMBA', 'PIOLA', 'EMBRAGUE', 'VALVULA', 'SENSOR',
   ];
 
-  // 1. Revisar última subconsulta o confirmación pendiente en sesión
-  const textoReciente = [
-    sesion.confirmacionMesaWspPendiente?.resumenFaltantes,
+  // 1. Revisar últimas subconsultas detectadas en el historial de mensajes del cliente (priorizando lo que pidió el cliente por sobre lo que el bot metió al carrito)
+  const subConsultasHistorial = Array.isArray(sesion.mensajes)
+    ? [...sesion.mensajes]
+        .reverse()
+        .slice(0, 8)
+        .flatMap((m) => [
+          ...(Array.isArray(m.trazaCascada?.subConsultasDetectadas) ? m.trazaCascada.subConsultasDetectadas : []),
+          m.autor === 'cliente' ? m.texto : '',
+        ])
+        .filter(Boolean)
+    : [];
+
+  const fuentesOrdenadas = [
     sesion.repuestoPendienteContexto?.resumenRepuesto,
+    sesion.confirmacionMesaWspPendiente?.resumenFaltantes,
+    ...subConsultasHistorial,
     ...(Array.isArray(sesion.carritoCotizado)
       ? sesion.carritoCotizado.slice(-2).map((c) => c.nombre)
       : []),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  ].filter(Boolean);
 
-  for (const pieza of PIEZAS_CON_POSICION) {
-    if (new RegExp(`\\b${pieza}S?\\b`).test(textoReciente)) {
-      return pieza;
+  for (const fuente of fuentesOrdenadas) {
+    const norm = normalizarOrtografiaNluAgente1(fuente);
+    for (const pieza of PIEZAS_BASE_PRIORITARIAS) {
+      if (new RegExp(`\\b${pieza}S?\\b`).test(norm)) {
+        return pieza;
+      }
     }
   }
   return null;
@@ -400,10 +429,7 @@ export function esMensajeCancelarPedido(texto = '') {
  * Verifica si los tokens extraídos contienen al menos un repuesto automotriz real o un código OEM/SKU.
  */
 export function contieneRepuestoRealOCodigo(textoBruto = '', tokensRepuesto = []) {
-  const upper = String(textoBruto || '')
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  const upper = normalizarOrtografiaNluAgente1(textoBruto);
 
   // ¿Menciona un código OEM (ej. 13420-65D00, 0986..., FRP-...) o código de barras?
   if (/\b([A-Z0-9]{4,6}[-][A-Z0-9]{4,8}|FRP-[A-Z]{3}-[A-Z0-9-]+|\d{12,13})\b/.test(upper)) {
@@ -466,15 +492,11 @@ export function clasificarIntencionConversacional({
   tieneFoto = false,
   sesion = {},
 }) {
-  const limpio = String(textoBruto || '')
-    .trim()
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  const limpio = normalizarOrtografiaNluAgente1(textoBruto).trim();
 
   const carritoCotizado = Array.isArray(sesion.carritoCotizado) ? sesion.carritoCotizado : [];
   const tieneCarritoActivo = carritoCotizado.length > 0;
-  const tienePiezaEnMensaje = contieneRepuestoRealOCodigo(textoBruto, tokensRepuesto);
+  const tienePiezaEnMensaje = contieneRepuestoRealOCodigo(limpio, tokensRepuesto);
   const repuestoPendiente = sesion.repuestoPendienteContexto || null;
   const vehiculoEfectivo = vehiculoMensajeActual || vehiculoContextoSesion || null;
   const tieneVehiculoReal = Boolean(
@@ -567,24 +589,41 @@ export function clasificarIntencionConversacional({
       limpio
     );
 
-  // 5.B Si el cliente cambia solo la POSICIÓN/LADO de la pieza activa (ej. tenía Parachoque Trasero y escribe "delantero", "y el trasero?", "izquierdo", "derecho")
-  //     sin repetir el sustantivo ("parachoque"), heredamos la pieza activa y buscamos la nueva posición en el catálogo!
-  const matchCambioPosicion = !tienePiezaEnMensaje
-    ? limpio.match(
-        /^(?:Y\s+)?(?:EL\s+|LA\s+|LOS\s+|LAS\s+|PERO\s+|NECESITO\s+EL\s+|BUSCO\s+EL\s+)?(DELANTERO|DELANTERA|DELANTEROS|DELANTERAS|TRASERO|TRASERA|TRASEROS|TRASERAS|IZQUIERDO|IZQUIERDA|DERECHO|DERECHA|LH|RH|PILOTO|COPILOTO)\b[?.!]*$/
+  // 5.B Si el cliente cambia o especifica la POSICIÓN/LADO de la pieza activa (ej. "Y la idquerda traceras", "Pero necesito el derecho y del modelo 580", "delantero", "y el trasero?")
+  //     sin repetir el sustantivo ("ménsula", "neblinero", "parachoque"), heredamos la pieza activa y todos los tokens de posición mencionados en la frase!
+  const tokensPosicionEnFrase = !tienePiezaEnMensaje
+    ? Array.from(
+        new Set(
+          (
+            limpio.match(
+              /\b(DELANTERO|DELANTERA|TRASERO|TRASERA|IZQUIERDO|IZQUIERDA|DERECHO|DERECHA|LH|RH|PILOTO|COPILOTO|SUPERIOR|INFERIOR)\b/g
+            ) || []
+          ).map((p) =>
+            p === 'DELANTERA'
+              ? 'DELANTERO'
+              : p === 'TRASERA'
+              ? 'TRASERO'
+              : p === 'IZQUIERDA' || p === 'PILOTO'
+              ? 'IZQUIERDO'
+              : p === 'DERECHA' || p === 'COPILOTO'
+              ? 'DERECHO'
+              : p
+          )
+        )
       )
-    : null;
-  if (matchCambioPosicion && tieneVehiculoReal) {
+    : [];
+
+  if (tokensPosicionEnFrase.length > 0 && tieneVehiculoReal) {
     const piezaBaseActiva = obtenerPiezaBaseActivaEnSesion(sesion);
     if (piezaBaseActiva) {
-      const posSolicitada = matchCambioPosicion[1];
+      const combinadoArr = [piezaBaseActiva, ...tokensPosicionEnFrase];
       return {
         tipo: 'BUSQUEDA_CATALOGO',
         usarRepuestoPendiente: true,
         repuestoCombinado: {
-          tokensRepuesto: [piezaBaseActiva, posSolicitada],
-          resumenRepuesto: `${piezaBaseActiva} ${posSolicitada}`,
-          textoOriginal: piezaBaseActiva,
+          tokensRepuesto: combinadoArr,
+          resumenRepuesto: combinadoArr.join(' '),
+          textoOriginal: combinadoArr.join(' '),
         },
       };
     }
@@ -686,8 +725,32 @@ export function clasificarIntencionConversacional({
     vehiculoContextoSesion
   );
 
-  // 10. Si YA tiene un carrito cotizado y envía datos adicionales del MISMO vehículo (ej. "año 2012 1.0")
-  //     sin nombrar otra pieza ni cambiar a otro vehículo distinto -> confirmar compatibilidad sobre el producto ya cotizado!
+  // 10. Si el cliente corrige o precisa el modelo/motor/cilindrada de su auto (ej. "pero de la 1.2", "del modelo 580")
+  //     y ya había una pieza activa en la conversación, re-ejecutar la búsqueda de catálogo para esa pieza con el vehículo actualizado!
+  const corrigeMotorOModelo =
+    !tienePiezaEnMensaje &&
+    tieneVehiculoReal &&
+    (/\b(PERO\s+DE\s+LA|DE\s+LA\s+\d\.\d|DEL\s+MODELO|ES\s+MODELO|MOTOR\s+\d\.\d|\b[123]\.\d\b)\b/.test(
+      limpio
+    ) ||
+      dioVehiculoNuevoEnEsteMensaje);
+
+  if (corrigeMotorOModelo) {
+    const piezaBaseActiva = obtenerPiezaBaseActivaEnSesion(sesion);
+    if (piezaBaseActiva && (/\b(PERO|NO\s+LOS|NO\s+EL|DEL\s+MODELO|DE\s+LA\s+\d\.\d)\b/.test(limpio) || !tieneCarritoActivo || esCambioDeAuto)) {
+      return {
+        tipo: 'BUSQUEDA_CATALOGO',
+        usarRepuestoPendiente: true,
+        repuestoCombinado: {
+          tokensRepuesto: [piezaBaseActiva],
+          resumenRepuesto: piezaBaseActiva,
+          textoOriginal: piezaBaseActiva,
+        },
+      };
+    }
+  }
+
+  // 10.B Si YA tiene un carrito cotizado y envía datos adicionales del MISMO vehículo sin corregir ni cambiar de auto -> confirmar compatibilidad sobre el producto ya cotizado!
   if (!tienePiezaEnMensaje && tieneCarritoActivo && dioVehiculoNuevoEnEsteMensaje && !esCambioDeAuto) {
     return { tipo: 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' };
   }
@@ -719,22 +782,15 @@ export function clasificarIntencionConversacional({
     const minutosInactivo = calcularMinutosInactividadSesion(sesion);
     const esSaludo = esSaludoSimpleCliente(textoBruto);
 
-    // Si el cliente saluda ("Hola", "Buenas") o vuelve a escribir después de un rato (ej. >= 10 min)
-    // teniendo productos cotizados o un auto en pantalla, NO repetir el precio ni el link como robot:
-    // saludarlo de vuelta de forma natural y preguntarle si sigue interesado en lo que cotizamos o si busca algo nuevo!
-    if (tieneCarritoActivo && (esSaludo || minutosInactivo >= 10)) {
+    // SOLO activar saludo de retoma cuando el mensaje del cliente es efectivamente un saludo ("Hola", "Buenas").
+    // Jamás lanzar un saludo de bienvenida si el cliente escribió una consulta o respuesta concreta después de 10+ minutos.
+    if (esSaludo && (tieneCarritoActivo || tieneVehiculoReal) && minutosInactivo >= 10) {
       return {
         tipo: 'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
         minutosInactivo,
       };
     }
-    if (!tieneCarritoActivo && tieneVehiculoReal && (esSaludo || minutosInactivo >= 15)) {
-      return {
-        tipo: 'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
-        minutosInactivo,
-      };
-    }
-    if (tieneCarritoActivo) {
+    if (tieneCarritoActivo && !esSaludo) {
       return { tipo: 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' };
     }
     return { tipo: 'SALUDO_O_CONVERSACION_INICIAL' };
@@ -1230,6 +1286,7 @@ export function requiereRedaccionConGemini({
   intencion = '',
   forzarGemini = false,
   tieneNotaTecnica = false,
+  respuestaFallback = '',
 }) {
   if (forzarGemini || tieneNotaTecnica) return true;
 
@@ -1237,7 +1294,6 @@ export function requiereRedaccionConGemini({
     'CANCELAR_PEDIDO',
     'ESTADO_PEDIDO',
     'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
-    'PREGUNTA_SOBRE_PRODUCTO_COTIZADO',
     'CONSULTA_SUCURSAL',
     'CONSULTA_HORARIO',
     'CONSULTA_GARANTIAS',
@@ -1249,6 +1305,14 @@ export function requiereRedaccionConGemini({
     'MODIFICAR_DIRECCION_ENVIO',
   ]);
   if (intencionesCeroTokens.has(intencion)) return false;
+
+  // En PREGUNTA_SOBRE_PRODUCTO_COTIZADO, solo usar Gemini cuando la respuesta determinística cayó en el mensaje genérico ("Tengo en pantalla tu cotización...")
+  if (
+    intencion === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' &&
+    !/^Tengo en pantalla tu cotizaci[oó]n/i.test(String(respuestaFallback || '').trim())
+  ) {
+    return false;
+  }
 
   const limpio = String(textoCliente || '').trim();
   const palabras = limpio.split(/\s+/).filter(Boolean);
@@ -1292,6 +1356,7 @@ export async function redactarRespuestaConGeminiLuna({
       intencion,
       forzarGemini,
       tieneNotaTecnica,
+      respuestaFallback,
     })
   ) {
     return respuestaFallback;

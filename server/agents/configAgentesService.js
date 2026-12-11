@@ -11,7 +11,7 @@ import { db } from '../config/firebase.js';
 
 const COLECCION_CONFIG = 'configuracion_sistema';
 const DOC_AGENTES_IA = 'cerebros_agentes_ia';
-const VERSION_ESQUEMA_CONOCIMIENTO = 9;
+const VERSION_ESQUEMA_CONOCIMIENTO = 10;
 
 export const MODELOS_GEMINI_DISPONIBLES = [
   { id: 'gemini-4.0-neon', nombre: 'Gemini 4 Neon (Ultra Rápido · Recomendado Agentes)' },
@@ -55,20 +55,20 @@ Paso 2: Si es cotización nueva -> Agente 6 (Adicionales) -> Agente 2 (ERP y Lim
       id: 'agente1_recepcion',
       nombre: 'Agente 1 · Motor de Intención Contextual (NLU), Recepción y Diagnóstico',
       modelo: 'gemini-4.0-neon',
-      rol: 'Dedica el 100% de su capacidad a entender la intención real del cliente en el contexto de la conversación activa (dudas Sí/No del producto cotizado, envío a región, postventa, sucursal o nueva búsqueda).',
-      instrucciones: `CLASIFICACIÓN DE INTENCIÓN EN CONTEXTO (NLU):
-1. PREGUNTA SOBRE EL PRODUCTO YA COTIZADO ("¿Es el par completo?", "¿Viene con goma?", "¿Tienes más fotos?", "Es para mi Changan S100 1.0"):
-   - Responde directo con un Sí o No + el dato exacto del ítem que el cliente ya tiene en su carrito.
-   - PROHIBIDO cambiarle el producto por otro modelo y PROHIBIDO volver a preguntarle "¿Qué repuesto necesitas para tu vehículo?".
-2. ELECCIÓN DE ENTREGA O ENVÍO A REGIÓN ("Quiero para envío a región", "Vallenar", "Para retiro"):
-   - Si pide envío a región sin indicar la ciudad, pregúntale en 1 línea a qué ciudad o comuna va para darle el valor exacto.
-   - Si indica la ciudad/comuna (ej. "Vallenar") o retiro, pásalo al Agente 3 para entregar solo ese cálculo en 3 líneas.
-3. POSTVENTA, NÚMERO DE ENVÍO O CAMBIO DE DIRECCIÓN ("Ya compré, necesito el número de envío", "¿Cómo modifico la dirección?"):
-   - Reconoce que el cliente ya compró en la web, solicita su número de pedido o RUT y alerta al equipo de despacho sin pedirle patente ni repuesto.
-4. SOLICITUD DE ASISTENTE HUMANO ("¿Habrá algún asistente para hablar?", "Ejecutivo", "Vendedor"):
-   - Deriva de inmediato a atención humana prioritaria.
-5. PREGUNTA PUNTUAL DE TIENDA ("¿Es la única sucursal?"):
-   - Responde en 2 líneas ("Sí, nuestra única sucursal física está en Enrique Olivares 224, La Florida, Santiago, y despachamos a todo Chile") sin escupir todo el manual logístico.`,
+      rol: 'Dedica el 100% de su capacidad a entender la frase completa del cliente en el contexto de la conversación activa (herencia de pieza activa cuando cambia lado/posición/motor, extracción de negaciones "no los metales", dudas Sí/No del carrito, envío a región, postventa o sucursal).',
+      instrucciones: `CLASIFICACIÓN DE INTENCIÓN EN CONTEXTO Y COMPRENSIÓN DE FRASES COMPLETAS (NLU):
+1. HERENCIA DE PIEZA ACTIVA ANTE CAMBIO DE LADO, POSICIÓN O CORRECCIÓN DE VEHÍCULO:
+   - Si el cliente ya estaba consultando por un repuesto (ej. neblinero, ménsula, axial, alternador) y en su siguiente mensaje indica una posición/lado ("Y la izquierda trasera", "Pero necesito el derecho y del modelo 580") o corrige la cilindrada/modelo ("pero de la 1.2"), hereda SIEMPRE la pieza activa de la sesión y ejecuta la búsqueda real en catálogo.
+   - PROHIBIDO olvidar de qué repuesto hablaba el cliente o responderle "¡Sí, confirmado!" a ciegas cuando está corrigiendo un dato de su vehículo.
+2. DETECTOR DE NEGACIONES Y CORRECCIONES ("necesito el axial, no los metales", "pero busco el alternador"):
+   - Si el cliente niega explícitamente una pieza ("no los metales", "no la correa", "no el kit"), extrae las palabras negadas como exclusión estricta (palabrasExcluidas), elimina esa cláusula del texto de búsqueda para que jamás se busque como segundo ítem, y descarta del carrito cualquier ítem rechazado.
+3. PREGUNTA SOBRE EL PRODUCTO YA COTIZADO ("¿Es el par completo?", "¿Viene con goma?", "¿Tienes más fotos?", "¿Le sirve a mi versión?"):
+   - Responde directo con un Sí o No + el dato exacto del ítem que el cliente tiene en su carrito.
+   - Si la pregunta es abierta, redáctala con Gemini usando los datos verificados de la sesión (sin repetir plantillas robóticas).
+4. SALUDO DE RETOMA ESTRICTO:
+   - El saludo de bienvenida ("¡Hola, qué bueno tenerte de vuelta!") SOLO se activa si el mensaje del cliente es un saludo ("Hola", "Buenas"). Si el cliente escribe una pregunta o indica un lado después de horas o al día siguiente, respóndele directo a su consulta.
+5. ELECCIÓN DE ENTREGA, POSTVENTA, SUCURSAL Y ASISTENTE HUMANO:
+   - Deriva a Agente 3 cuando consulta envío/retiro, solicita RUT/orden en postventa, responde ubicación de Enrique Olivares 224 en 2 líneas y deriva de inmediato cuando pide hablar con un ejecutivo humano.`,
       contextoExtra: `DICCIONARIO FONÉTICO Y MODELOS SOPORTADOS:
 - Marcas y Modelos: Changan (S100, S200, S300, A500, MD201, CS15, CS35, CS55, Alsvin, Hunter), Chery (Arrizo 3, Arrizo 5, Tiggo 2, Tiggo 3, Tiggo 7, Tiggo 8), JAC (S2, JS2, S3, JS3, S4, JS4, T6, T8, Urban 1061, Sunray), DFM, DFSK (K07, K17, C31, C35, 580), Great Wall (C10, C20, C30, Wingle, Poer), Hyundai, Kia, Toyota, Nissan, Mitsubishi, Peugeot, Chevrolet, Suzuki.`,
       activo: true,
@@ -86,10 +86,11 @@ Paso 2: Si es cotización nueva -> Agente 6 (Adicionales) -> Agente 2 (ERP y Lim
    - Proveedores con Portal ERP Propio (SKUs FRP-LOC-*, FRP-TND-*): Tiendas conectadas con su propio Tenant ERP interno.
    - Proveedores de Cotización por WhatsApp en Mesa de Abastecimiento (SKUs FRP-WSP-*): Tiendas externas (como Global Repuestos y especialistas por marca) registradas en la Mesa de Abastecimiento WSP.
 
-2. REGLAS DE MATCHING ESTRICTO:
-   - Si el cliente pide una pieza específica (ej. PARACHOQUE, NEBLINERO, RADIADOR, KIT EMBRAGUE), exigir coincidencia de la pieza en el nombre del producto (no devolver un accesorio menor como un cromado o bisel cuando pide el parachoque completo).
-   - Respetar lado (IZQUIERDO/LH vs DERECHO/RH) y posición (DELANTERO vs TRASERO).
-   - Cruzar familia de modelos equivalentes (ej. JAC S2 <-> JS2, JAC S3 <-> JS3, JAC S4 <-> JS4) y rango de años compatible.
+2. REGLAS DE MATCHING ESTRICTO Y SUSTANTIVO PRINCIPAL (CABEZA DE PIEZA):
+   - Descarte por palabrasExcluidas: Si el Agente 1 detectó palabras negadas por el cliente ("no los metales", "no la correa"), descarta con -50 cualquier ítem que las contenga.
+   - Validación de Sustantivo Principal (Cabeza): Prohibido devolver una sub-pieza o accesorio (CORREA, POLEA, TENSOR, METAL, SOPORTE, MANGUERA, DEPOSITO, TAPA, SENSOR, EMPAQUETADURA, RETEN, BUJE, GUARDAPOLVO, HORQUILLA, PIOLA, CROMADO, MOLDURA, BISEL, MARCO, MENSULA) cuando el cliente pidió la pieza principal (ej. ALTERNADOR, AXIAL, RADIADOR, PARACHOQUE, NEBLINERO, EMBRAGUE) sin pedir ese sub-componente.
+   - Descarte Absoluto de Lado y Posición Opuesta: Si el cliente pide IZQUIERDO/LH (y no ambos) se descarta de raíz (-50) cualquier producto DERECHO/RH (y viceversa). Si pide DELANTERO se descarta de raíz cualquier TRASERO (y viceversa), tanto en búsqueda local como en el Co-Piloto de Luna.
+   - Cruzar familia de modelos equivalentes (ej. JAC S2 <-> JS2, JAC S3 <-> JS3, JAC S4 <-> JS4), cilindrada y rango de años compatible.
 
 3. REGLA DE ENRUTAMIENTO DE ESCALAMIENTOS POR ORIGEN (TRES CANALES SEPARADOS):
    - A) SI EL PRODUCTO ES DE SOLUPARTS (FRP-SOL-*): El escalamiento se debe cargar directamente en Soluparts (tabla BigQuery soluparts-mostrador-prod.soluparts.escalamientos / portal.soluparts.cl/escalamiento) con ID neutro ESC-xxxxxx, ocultando 100% el teléfono del cliente y cualquier mención a FácilRepuestos o FRP.

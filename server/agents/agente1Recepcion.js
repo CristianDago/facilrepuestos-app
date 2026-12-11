@@ -261,8 +261,12 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 1.B ¿Pregunta si es el par / juego / kit o si viene completo?
-  if (/\b(par|dos|ambos|lados|juego|kit|completo|completa|unidad|individual|viene\s+con)\b/.test(limpio)) {
+  // 1.B ¿Pregunta explícitamente si el producto cotizado viene el par / juego o es individual?
+  if (
+    /\b(es\s+(?:el\s+|por\s+)?par|viene\s+(?:el\s+|por\s+)?par|son\s+los\s+dos|vienen?\s+los\s+dos|viene\s+completo|viene\s+con|es\s+por\s+unidad|es\s+individual|precio\s+por\s+par|precio\s+por\s+unidad)\b/.test(
+      limpio
+    )
+  ) {
     const esPorPar = /\b(POR\s+PAR|PAR\b|JUEGO|SET|2\s+UN|KIT)\b/i.test(nombreFull);
     const esSoloRodamiento =
       /\bRODAMIENTO\s+CAZOLETA\b/i.test(nombreFull) && !/\bCAZOLETA\s+COMPLETA\b/i.test(nombreFull);
@@ -321,14 +325,16 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4. ¿Está confirmando explícitamente el modelo/motor/submodelo/transmisión de su auto o preguntando si le sirve/calza?
+  // 4. ¿Está preguntando explícitamente si el repuesto cotizado le sirve/calza a su versión/transmisión?
+  const esRechazoOCorreccion = /\b(pero\s+busco|pero\s+necesito|no\s+los|no\s+el|no\s+la|no\s+es)\b/.test(limpio);
   const marcaLower = String(vehiculo?.marca || '').toLowerCase();
   const repiteMarcaVehiculo = Boolean(marcaLower && marcaLower !== 'multimarca' && limpio.includes(marcaLower));
   if (
-    repiteMarcaVehiculo ||
-    /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|año|anio|motor|\d\.\d|mt|at|mecanico|automatico|turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/.test(
-      limpio
-    )
+    !esRechazoOCorreccion &&
+    (repiteMarcaVehiculo ||
+      /\b(sirve|le\s+hace|calza|compatible|aplica|es\s+para\s+mi|el\s+mio\s+es|mt|at|mecanico|automatico|turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/.test(
+        limpio
+      ))
   ) {
     const matchSubversion = limpio.match(
       /\b(turin|sedan|hatchback|hb|sport|cross|max|pro|plus|luxury)\b/i

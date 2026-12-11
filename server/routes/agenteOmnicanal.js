@@ -1265,7 +1265,8 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bSUNRISE\b/gi, 'SUNRAY'],
     [/\bPOET\b/gi, 'POER'],
     [/\bDANPER\b/gi, 'DAMPER'],
-    [/\bNESECITO\b/gi, 'NECESITO'],
+    [/\b(NECSITO|NESECITO|NESESITO)\b/gi, 'NECESITO'],
+    [/\bNIEBLINEROS?\b/gi, 'NEBLINERO'],
     [/\bQUIEROCOTIZAR\b/gi, 'QUIERO COTIZAR'],
     [/\bHAFEY\b/gi, 'HAFEI'],
     [/\bSC35\b/gi, 'CS35'],
@@ -1916,11 +1917,77 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
 }
 
 /**
+ * Agente 1 NLU: Detecta cláusulas de negación o corrección explícita del cliente
+ * (ej. "necsito el axial , no los metales", "pero busco el alternador", "no la correa")
+ * para:
+ *  1) Eliminar la cláusula negada antes de dividir en subconsultas (evitando que ", no los metales" se busque como segundo repuesto).
+ *  2) Extraer `palabrasExcluidas` que el buscador (Agente 2) tiene prohibido devolver.
+ */
+function extraerNegacionesYCorreccionesAgente1(texto = '', carritoActual = []) {
+  let textoLimpio = String(texto || '');
+  const palabrasExcluidasSet = new Set();
+
+  // 1) Detectar cláusulas con "no el/la/los/las <pieza>" o "sin <pieza>"
+  const regexClausulaNegada =
+    /(?:[,;.]|\bpero\b|\by\b|^)\s*(?:no\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+|quiero\s+(?:el\s+|la\s+|los\s+|las\s+)?|busco\s+(?:el\s+|la\s+|los\s+|las\s+)?|es\s+(?:el\s+|la\s+|los\s+|las\s+)?)?|sin\s+(?:el\s+|la\s+|los\s+|las\s+)?)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20}(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20})?)/gi;
+
+  textoLimpio = textoLimpio.replace(regexClausulaNegada, (matchCompleto, grupoNegado) => {
+    const normNeg = normalizarTextoAutomotriz(grupoNegado)
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    for (const w of normNeg.split(/\s+/).filter((t) => t.length >= 3 && !STOPWORDS_BUSQUEDA.has(t))) {
+      palabrasExcluidasSet.add(w);
+      if (w.endsWith('ES') && w.length > 4) palabrasExcluidasSet.add(w.slice(0, -2));
+      if (w.endsWith('S') && w.length > 3) palabrasExcluidasSet.add(w.slice(0, -1));
+    }
+    return ' ';
+  });
+
+  // 2) Si el cliente corrige con "pero busco el <X>" / "pero necesito el <X>" teniendo un ítem en el carrito cuya primera palabra NO está en <X>,
+  //    excluir automáticamente esa primera palabra errónea del ítem anterior (ej. tenía "CORREA ACCESORIO - ALTERNADOR" y dice "Pero busco el alternador" -> excluye "CORREA")
+  const normTextoActual = normalizarTextoAutomotriz(textoLimpio)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const esFraseCorrectiva = /\b(PERO\s+(?:BUSCO|NECESITO|QUIERO|PEDI)|NO\s+ES\s+ES[EA]|TE\s+PEDI)\b/.test(
+    normTextoActual
+  );
+  if (esFraseCorrectiva && Array.isArray(carritoActual) && carritoActual.length > 0) {
+    for (const it of carritoActual) {
+      const primeraPalabraItem = String(it.nombre || '')
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/^(?:JUEGO|KIT|SET|PAR)\s+(?:DE\s+)?/, '')
+        .split(/\s+/)[0];
+      if (
+        primeraPalabraItem &&
+        primeraPalabraItem.length >= 4 &&
+        !normTextoActual.includes(primeraPalabraItem)
+      ) {
+        palabrasExcluidasSet.add(primeraPalabraItem);
+      }
+    }
+  }
+
+  return {
+    textoSinNegaciones: textoLimpio.replace(/\s+/g, ' ').trim() || String(texto || '').trim(),
+    palabrasExcluidas: Array.from(palabrasExcluidasSet),
+    esFraseCorrectiva,
+  };
+}
+
+/**
  * Divide un mensaje de cliente con múltiples repuestos (ej. "Necesito filtro de aire changan a500 y juego de bujías",
  * o listas con viñetas/saltos de línea como en C01, C08, C12, C51 de Luna) en sub-consultas individuales.
  */
-function extraerMultiplesRepuestos(texto = '', vehiculo = null) {
-  const textoNorm = normalizarTextoAutomotriz(texto);
+function extraerMultiplesRepuestos(texto = '', vehiculo = null, carritoActual = []) {
+  const { textoSinNegaciones, palabrasExcluidas } = extraerNegacionesYCorreccionesAgente1(
+    texto,
+    carritoActual
+  );
+  const textoNorm = normalizarTextoAutomotriz(textoSinNegaciones);
 
   // Separar por saltos de línea, viñetas, comas o conjunción " y " / " + " cuando separan piezas distintas (sin partir guiones internos de SKUs como FRP-SOL-PIO-REV-001)
   const fragmentosBrutos = textoNorm
@@ -1940,6 +2007,7 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null) {
     subConsultas.push({
       fragmentoOriginal: frag,
       tienePiezaReal: contieneRepuestoRealOCodigo(frag, info.tokensRepuesto),
+      palabrasExcluidas,
       ...info,
     });
   }
@@ -1952,6 +2020,7 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null) {
   if (listaFinal.length === 0) {
     listaFinal.push({
       fragmentoOriginal: textoNorm,
+      palabrasExcluidas,
       ...extraerRepuestoYCategoria(textoNorm, vehiculo),
     });
   }
@@ -3067,15 +3136,31 @@ export async function ejecutarCascadaAgenteOmnicanal({
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 ───────────────────────
-  const infoRepuestoActual = extraerRepuestoYCategoria(textoCombinado, vehiculo);
+  const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
+  if (analisisNegacionTurno.palabrasExcluidas.length > 0 && carritoActual.length > 0) {
+    // Limpiar del carrito cualquier producto rechazado por el cliente (ej. "no los metales" o "pero busco el alternador")
+    carritoActual = carritoActual.filter((it) => {
+      const nomUpper = String(it.nombre || '')
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return !analisisNegacionTurno.palabrasExcluidas.some((ex) =>
+        new RegExp(`\\b${ex}S?\\b`).test(nomUpper)
+      );
+    });
+  }
+  const infoRepuestoActual = extraerRepuestoYCategoria(
+    analisisNegacionTurno.textoSinNegaciones,
+    vehiculo
+  );
   const clasificacion = clasificarIntencionConversacional({
-    textoBruto,
+    textoBruto: analisisNegacionTurno.textoSinNegaciones,
     vehiculoMensajeActual: vehiculoExplicitoEnTurno,
     vehiculoContextoSesion: sesion.vehiculoContexto || null,
     tokensRepuesto: infoRepuestoActual.tokensRepuesto,
     resumenRepuesto: infoRepuestoActual.resumenRepuesto,
     tieneFoto: Boolean(fotoUrl),
-    sesion,
+    sesion: { ...sesion, carritoCotizado: carritoActual },
   });
 
   // Si el cliente tiene un producto cotizado en pantalla y plantea una discrepancia o duda física específica
@@ -3507,7 +3592,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       : textoCombinado;
 
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
-  const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo);
+  const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo, carritoActual);
 
   const { todasReglas, itemsInventario } = await obtenerCatalogoEInteligenciaCacheada();
 
@@ -3662,11 +3747,71 @@ export async function ejecutarCascadaAgenteOmnicanal({
     const pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));
     const pideDelantero = sub.tokensRepuesto.some((t) => /^DELANTER[OA]S?$/.test(t));
     const pideTrasero = sub.tokensRepuesto.some((t) => /^TRASER[OA]S?$/.test(t));
+    const pideAmbosLados = pideIzquierdo && pideDerecho;
     const pideParODos =
-      !pideIzquierdo &&
-      !pideDerecho &&
-      (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
-        sub.tokensRepuesto.includes('MENSULA'));
+      pideAmbosLados ||
+      (!pideIzquierdo &&
+        !pideDerecho &&
+        (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
+          sub.tokensRepuesto.includes('MENSULA')));
+
+    // Validador estricto del Agente 2 (aplicado tanto al catálogo local como a los SKUs sugeridos por el Co-Piloto de Luna):
+    // 1) Bloquea cualquier palabra excluida explícitamente por el cliente ("no los metales", "pero busco el alternador").
+    // 2) Exige que el sustantivo principal (cabeza) del producto no sea un accesorio/sub-pieza no pedido (ej. CORREA cuando piden ALTERNADOR, o METAL cuando piden AXIAL).
+    // 3) Descarta de raíz lados opuestos (IZQUIERDO vs DERECHO) y posiciones opuestas (DELANTERO vs TRASERO).
+    const cumpleReglasEstrictasAgente2 = (nombrePiezaSinVeh = '') => {
+      const piezaUpper = String(nombrePiezaSinVeh || '').trim();
+      if (!piezaUpper) return false;
+
+      // Regla A: Exclusiones explícitas del cliente (Agente 1 -> Agente 2)
+      if (Array.isArray(sub.palabrasExcluidas) && sub.palabrasExcluidas.length > 0) {
+        const contieneExcluida = sub.palabrasExcluidas.some((ex) =>
+          new RegExp(`\\b${ex}S?\\b`).test(piezaUpper)
+        );
+        if (contieneExcluida) return false;
+      }
+
+      // Regla B: Validación de Sustantivo Principal (Cabeza de pieza)
+      const sinPrefijoSet = piezaUpper.replace(/^(?:JUEGO|SET|KIT|PAR)\s+(?:DE\s+)?/, '').trim();
+      const cabezaProducto = sinPrefijoSet.split(/[\s-]+/)[0] || '';
+      const CABEZAS_SUBPIEZA_ESTRICTO = [
+        { cabezas: ['CORREA', 'CORREAS'], requiereAlguno: ['CORREA', 'CORREAS', 'PK'] },
+        { cabezas: ['POLEA', 'POLEAS'], requiereAlguno: ['POLEA', 'POLEAS', 'TENSOR'] },
+        { cabezas: ['TENSOR', 'TENSORES'], requiereAlguno: ['TENSOR', 'TENSORES', 'POLEA'] },
+        { cabezas: ['METAL', 'METALES'], requiereAlguno: ['METAL', 'METALES', 'BANCADA'] },
+        { cabezas: ['SOPORTE', 'SOPORTES'], requiereAlguno: ['SOPORTE', 'SOPORTES', 'MENSULA'] },
+        { cabezas: ['MANGUERA', 'MANGUERAS', 'CANERIA', 'CANERIAS'], requiereAlguno: ['MANGUERA', 'CANERIA', 'TUBO', 'FLEXIBLE'] },
+        { cabezas: ['DEPOSITO', 'RESERVORIO'], requiereAlguno: ['DEPOSITO', 'RESERVORIO', 'BOTELLA', 'ENVASE'] },
+        { cabezas: ['TAPA', 'TAPAS'], requiereAlguno: ['TAPA', 'TAPAS'] },
+        { cabezas: ['SENSOR', 'SENSORES', 'BULBO', 'SONDA'], requiereAlguno: ['SENSOR', 'BULBO', 'SONDA', 'FLUJOMETRO', 'TPS', 'CKP', 'CMP', 'MAP', 'MAF', 'ABS', 'OXIGENO', 'LAMBDA'] },
+        { cabezas: ['EMPAQUETADURA', 'EMPAQUETADURAS'], requiereAlguno: ['EMPAQUETADURA', 'EMPAQUETADURAS', 'JUNTA'] },
+        { cabezas: ['RETEN', 'RETENES'], requiereAlguno: ['RETEN', 'RETENES', 'SELLOS'] },
+        { cabezas: ['BUJE', 'BUJES'], requiereAlguno: ['BUJE', 'BUJES', 'GOMA'] },
+        { cabezas: ['GUARDAPOLVO', 'GUARDAPOLVOS'], requiereAlguno: ['GUARDAPOLVO', 'FUELLE'] },
+        { cabezas: ['HORQUILLA', 'HORQUILLAS'], requiereAlguno: ['HORQUILLA'] },
+        { cabezas: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'], requiereAlguno: ['PIOLA', 'CABLE', 'SELECTORA'] },
+        { cabezas: ['CROMADO', 'MOLDURA', 'BISEL', 'MARCO', 'EMBELLECEDOR', 'REFLECTANTE', 'MENSULA', 'REJILLA', 'GRILLA', 'PASADOR'], requiereAlguno: [cabezaProducto] },
+      ];
+      for (const reglaCab of CABEZAS_SUBPIEZA_ESTRICTO) {
+        if (reglaCab.cabezas.includes(cabezaProducto)) {
+          const clienteLaPidio = sub.tokensRepuesto.some((t) => reglaCab.requiereAlguno.includes(t));
+          if (!clienteLaPidio) return false;
+        }
+      }
+
+      // Regla C: Descarte absoluto por Lado opuesto (Izquierdo/LH vs Derecho/RH) y Posición opuesta (Delantero vs Trasero)
+      const esIzq = /\b(IZQUIERDO|IZQUIERDA|LH)\b/.test(piezaUpper);
+      const esDer = /\b(DERECHO|DERECHA|RH)\b/.test(piezaUpper);
+      if (pideIzquierdo && !pideDerecho && esDer && !esIzq) return false;
+      if (pideDerecho && !pideIzquierdo && esIzq && !esDer) return false;
+
+      const esDel = /\b(DELANTERO|DELANTERA|FRONTAL)\b/.test(piezaUpper);
+      const esTras = /\b(TRASERO|TRASERA)\b/.test(piezaUpper);
+      if (pideDelantero && !pideTrasero && esTras && !esDel) return false;
+      if (pideTrasero && !pideDelantero && esDel && !esTras) return false;
+
+      return true;
+    };
 
     const modeloVehRaw = normalizarTextoAutomotriz(String(vehiculo?.modelo || ''))
       .toUpperCase()
@@ -3771,6 +3916,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
         // Evaluar la pieza buscada únicamente contra el nombre real de la pieza ANTES de "PARA <vehículos>"
         // para que "8 VALVULAS" o "CON TURBO" en la lista de vehículos compatibles no haga match falso con una válvula o un turbo.
         const nombrePiezaSinVehiculos = nombreItemNorm.split(/\s+PARA\s+/)[0].trim();
+
+        // Aplicar bloqueo duro de las 3 Reglas del Agente 2 (palabras excluidas, cabeza de pieza y lado/posición opuesta)
+        if (!cumpleReglasEstrictasAgente2(nombrePiezaSinVehiculos)) {
+          return { item, scoreRepuesto: -50, scoreVehiculo: 0, scoreTotal: -50 };
+        }
 
         // Si la consulta menciona una pieza específica (ej. PARACHOQUE, NEBLINERO, MENSULA, PIOLA, TAPABARRO/GUARDAFANGO),
         // exigir que el nombre de la pieza (antes de "PARA") contenga alguna de las variantes/sinónimos de la pieza buscada.
@@ -4185,6 +4335,20 @@ export async function ejecutarCascadaAgenteOmnicanal({
       if (consultaCopiloto.itemsEncontrados.length > 0) {
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
         const nuevosDesdeLuna = consultaCopiloto.itemsEncontrados
+          .filter((item) => {
+            const nomNorm = normalizarTextoAutomotriz(String(item.nombre || ''))
+              .toUpperCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '');
+            const nomPiezaSinVeh = nomNorm.split(/\s+PARA\s+/)[0].trim();
+            if (!cumpleReglasEstrictasAgente2(nomPiezaSinVeh)) return false;
+            if (piezasClaveEnSub.length > 0) {
+              return piezasClaveEnSub.some((pieza) =>
+                obtenerVariantesTokenPieza(pieza).some((variante) => nomPiezaSinVeh.includes(variante))
+              );
+            }
+            return true;
+          })
           .slice(0, limiteOpciones)
           .map((item) => ({
             item,
@@ -4279,6 +4443,33 @@ export async function ejecutarCascadaAgenteOmnicanal({
           anioVehiculoCotizado: Number(vehiculo?.anio || 0) || null,
           subConsultaResumen: sub.resumenRepuesto,
         });
+      }
+
+      // Si el cliente pidió explícitamente ambos lados ("izquierdo y derecho") y solo encontramos stock de uno de los dos lados,
+      // registrar el lado faltante en `subConsultasSinStock` para avisarle de inmediato del stock parcial y ofrecer buscar el otro lado.
+      if (pideAmbosLados) {
+        const hayIzqEncontrado = candidatosSub.some((c) =>
+          /\b(IZQUIERDO|IZQUIERDA|LH)\b/i.test(String(c.item.nombre || ''))
+        );
+        const hayDerEncontrado = candidatosSub.some((c) =>
+          /\b(DERECHO|DERECHA|RH)\b/i.test(String(c.item.nombre || ''))
+        );
+        const baseTokensSinLado = sub.tokensRepuesto.filter(
+          (t) => !/^(IZQUIERD[OA]S?|DERECH[OA]S?|LH|RH|PILOTO|COPILOTO)$/.test(t)
+        );
+        if (hayIzqEncontrado && !hayDerEncontrado) {
+          subConsultasSinStock.push({
+            ...sub,
+            tokensRepuesto: [...baseTokensSinLado, 'DERECHO'],
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} DERECHO (RH)`.trim(),
+          });
+        } else if (hayDerEncontrado && !hayIzqEncontrado) {
+          subConsultasSinStock.push({
+            ...sub,
+            tokensRepuesto: [...baseTokensSinLado, 'IZQUIERDO'],
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} IZQUIERDO (LH)`.trim(),
+          });
+        }
       }
     } else if (reglasSub.length === 0) {
       subConsultasSinStock.push(sub);

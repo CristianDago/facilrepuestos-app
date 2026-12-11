@@ -2951,6 +2951,31 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ? 'retiro_bodega'
         : 'despacho_domicilio';
 
+    // Si en el mismo mensaje el cliente también preguntó por horario o garantía (Agente 1 + Agente 3 en paralelo),
+    // construir el bloque complementario para no ignorar la primera mitad de su pregunta.
+    const upperMsgEntrega = String(textoBruto || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const bloquesComplementariosAgente1 = [];
+    if (
+      /\b(HORARIO|HORARIOS|A\s+QUE\s+HORA\s+ABREN|A\s+QUE\s+HORA\s+CIERRAN|ATIENDEN\s+HOY|ABIERTOS?\s+HOY|SABADO|DOMINGO)\b/.test(
+        upperMsgEntrega
+      )
+    ) {
+      const ctxHora = obtenerContextoHoraChile();
+      bloquesComplementariosAgente1.push(
+        `⏰ **Horario de sucursal (Enrique Olivares 224, La Florida):** Lunes a jueves 09:30 a 18:00 hrs, viernes 09:30 a 17:00 hrs y sábados 09:30 a 14:00 hrs (${
+          ctxHora.abierto ? `abiertos ahora hasta las ${ctxHora.cierreHoy}` : 'cerrado en este momento'
+        }).`
+      );
+    }
+    if (/\b(GARANTIA|GARANTIAS|DEVOLUCION|DEVOLUCIONES)\b/.test(upperMsgEntrega)) {
+      bloquesComplementariosAgente1.push(
+        `🛡️ **Garantía:** Todos nuestros repuestos nuevos cuentan con **3 meses de garantía** por falla de fábrica o compatibilidad.`
+      );
+    }
+
     if (carritoActual.length === 0) {
       const cotRefSinCarro = cotizarDespachoAnticipado({
         direccionOComuna: nombreComuna,
@@ -2958,13 +2983,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
         nodosActivos: nodosDespachoActivos,
         modalidad: modalidad === 'retiro_bodega' ? 'Retiro en tienda' : 'Despacho a domicilio',
       });
-      const respuestaSinCarro =
+      const baseSinCarro =
         modalidad === 'retiro_bodega'
           ? `📍 **Retiro en nuestra sucursal (Enrique Olivares 224, La Florida — $0 costo de envío)** previa compra y coordinación.\nCuéntame qué **repuesto** necesitas y la **patente** (o marca, modelo y año) de tu vehículo para cotizarte al instante.`
           : `🚚 **Valores referenciales de despacho a ${nombreComuna}** (${cotRefSinCarro.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express):\n` +
             `• **Repuestos pequeños / livianos (Talla XS–S, ej. filtros, bujías, cinta airbag, pastillas):** **~$${Number(cotRefSinCarro.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRefSinCarro.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}**)\n` +
             `• **Repuestos medianos (Talla M, ej. discos, amortiguadores, radiador):** **~$7.990 a $11.990 IVA inc.**\n\n` +
             `Cuéntame qué **repuesto** necesitas y para qué **vehículo** (patente o marca, modelo y año) para darte el precio exacto junto con el envío.`;
+      const respuestaSinCarro =
+        bloquesComplementariosAgente1.length > 0
+          ? `${bloquesComplementariosAgente1.join('\n\n')}\n\n${baseSinCarro}`
+          : baseSinCarro;
 
       return {
         vehiculoDetectado: sesion.vehiculoContexto || null,
@@ -3004,6 +3033,33 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ? ` (rango referencial **${cotizacionRef.rangoReferencialTexto}**)`
       : '';
 
+    // Si además de consultar envío/retiro el cliente hizo una pregunta sobre el producto en su carrito ("¿es el par y cuánto sale el envío a Maipú?", "¿qué marca es y cuánto demora a Rancagua?"),
+    // unir la respuesta del Agente 1 sobre el producto con el cálculo logístico del Agente 3.
+    const tienePreguntaAdicionalSobreItem =
+      /\b(ES\s+(?:EL\s+|POR\s+)?PAR|VIENE\s+(?:EL\s+|POR\s+)?PAR|SON\s+LOS\s+DOS|VIENE\s+COMPLETO|VIENE\s+CON|ES\s+INDIVIDUAL|QUE\s+MARCA|ORIGEN|CHINO|COREANO|JAPONES|ORIGINAL|ALTERNATIVO|OEM|CUANTOS?\s+QUEDAN|CUANTAS?\s+QUEDAN|STOCK|FOTOS?|IMAGEN|DESCUENTO|REBAJA|SIRVE|CALZA|COMPATIBLE)\b/.test(
+        upperMsgEntrega
+      );
+    if (tienePreguntaAdicionalSobreItem) {
+      const respItemAgente1 = construirRespuestaPreguntaSobreProductoCotizado({
+        textoCliente: textoBruto,
+        carritoCotizado: carritoActual,
+        vehiculo: sesion.vehiculoContexto || null,
+      });
+      if (
+        respItemAgente1 &&
+        !/^Tengo en pantalla tu cotizaci[oó]n/i.test(String(respItemAgente1).trim())
+      ) {
+        const respItemSinLinkDuplicado = String(respItemAgente1)
+          .split('\n')
+          .filter((line) => !line.trim().startsWith('👉'))
+          .join('\n')
+          .trim();
+        if (respItemSinLinkDuplicado) {
+          bloquesComplementariosAgente1.unshift(respItemSinLinkDuplicado);
+        }
+      }
+    }
+
     let respuestaTexto = '';
     if (modalidad === 'retiro_bodega') {
       respuestaTexto =
@@ -3016,6 +3072,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express).\n` +
         `• **Repuesto (${nombreLimpioUlt}):** $${totalIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**\n` +
         `👉 Al comprar directamente en el link de la página se calculará tu despacho exacto y fecha de entrega: ${ultItem?.urlProductoWoo}`;
+    }
+    if (bloquesComplementariosAgente1.length > 0) {
+      respuestaTexto = `${bloquesComplementariosAgente1.join('\n\n')}\n\n${respuestaTexto}`;
     }
 
     return {

@@ -1281,6 +1281,7 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\b(DERECH[OA]S?)\b/gi, 'DERECHO'],
     [/\bVALVULAS?\s+PSV\b/gi, 'VALVULA PCV'],
     [/\bPSV\b/gi, 'PCV'],
+    [/\b(VALVULAS?\s+PCV|TERMOSTATOS?|RADIADORES?|ALTERNADORES?)\s+(?:PARA|DE|DEL)\s+(?:EL\s+)?MOTOR\b/gi, '$1'],
     [/\b(EMBRIAGUE|EMBRIAGE|EMBRIAJE|EMBRAGUES)\b/gi, 'EMBRAGUE'],
     [/\b(FUJIAS|BUJIQS|BUGIAS|BUJIAS)\b/gi, 'BUJIA'],
     [/\bPISTONES\b/gi, 'PISTON'],
@@ -2059,9 +2060,9 @@ function detectarComunaOModalidadEntrega(texto = '') {
   const limpio = String(texto || '').trim();
   const upper = limpio.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-  // Si pregunta "¿es la única sucursal?", "¿sólo disponible en La Florida?", "¿ustedes están en La Florida?", "¿cómo modifico la dirección?", "¿ya compré...?" o pide fotos, NO es selección de entrega a domicilio
+  // Si pregunta "¿es la única sucursal?", "¿sólo disponible en La Florida?", "¿tienen stock en Santiago?", "¿ustedes están en La Florida?", "¿cómo modifico la dirección?", "¿ya compré...?" o pide fotos, NO es selección de entrega a domicilio
   if (
-    /\b(UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|SOLO\s+(?:ESTA\s+)?DISPONIBLE\s+EN|SOLO\s+EN\s+LA\s+FLORIDA|ESTAN\s+EN\s+LA\s+FLORIDA|USTEDES\s+ESTAN|ESTAN\s+UBICADOS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|DONDE\s+ESTAN|DONDE\s+QUEDA|MODIFICAR\s+(?:LA\s+|MI\s+)?DIRECCION|CAMBIAR\s+(?:LA\s+|MI\s+)?DIRECCION|YA\s+COMPRE|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|QUE\s+HAGO\s+AQUI|MAS\s+FOTOS?)\b/.test(
+    /\b(UNICA\s+SUCURSAL|OTRA\s+SUCURSAL|SOLO\s+(?:ESTA\s+)?DISPONIBLE\s+EN|SOLO\s+EN\s+LA\s+FLORIDA|ESTAN\s+EN\s+LA\s+FLORIDA|USTEDES\s+ESTAN|ESTAN\s+UBICADOS|DR\.?\s*MOTORS|ENRIQUE\s+OLIVARES|DONDE\s+ESTAN|DONDE\s+QUEDA|TIENEN\s+(?:EN|SUCURSAL|TIENDA|LOCAL|STOCK)|HAY\s+(?:STOCK\s+)?EN\s+SANTIAGO|DISPONIBLE\s+EN\s+SANTIAGO|MODIFICAR\s+(?:LA\s+|MI\s+)?DIRECCION|CAMBIAR\s+(?:LA\s+|MI\s+)?DIRECCION|YA\s+COMPRE|NUMERO\s+DE\s+ENVIO|NUMERO\s+DE\s+SEGUIMIENTO|QUE\s+HAGO\s+AQUI|MAS\s+FOTOS?)\b/.test(
       upper
     )
   ) {
@@ -3192,9 +3193,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     carritoActual = [];
   }
 
-  const sufijoCompraPausada = compraFuePausada
-    ? '\n\n_(Tu compra quedó en pausa — escribe **COMPRAR** cuando quieras retomarla)_'
-    : '';
+  const sufijoCompraPausada = '';
 
   // Si mientras tanto el mostrador de Soluparts o un proveedor WSP ya respondió un escalamiento abierto de la sesión
   // y el cliente escribe cualquier mensaje de retoma/pregunta ("Hola?", "si quiero confirmar..."), entregar de inmediato la respuesta experta.
@@ -4946,8 +4945,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
           `${lineasDisponibles.join('\n')}\n\n` +
           `Sobre **${resumenFaltantes}**, no lo tenemos en stock en este momento. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
       } else {
+        const notaCarritoPrevioActivo =
+          carritoActual.length > 0
+            ? `\n_(Mantenemos en tu cotización ${carritoActual
+                .map(
+                  (it) =>
+                    `**${formatearNombreProductoParaVehiculoCliente(it.nombre)}** (\`${it.skuPublicoFrp}\` — **$${Number(
+                      it.precioVentaConIva || 0
+                    ).toLocaleString('es-CL')} IVA inc.**)`
+                )
+                .join(' y ')} que ya teníamos listo)_`
+            : '';
         respuestaTexto =
-          `En este momento no tenemos **${resumenFaltantes}** para tu **${etiquetaVehiculo}** en stock. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
+          `En este momento no tenemos **${resumenFaltantes}** para tu **${etiquetaVehiculo}** en stock.${notaCarritoPrevioActivo}\n\n¿Te parece si buscamos **${resumenFaltantes}** con nuestros proveedores locales y te enviamos la mejor oferta?`;
       }
     }
   }

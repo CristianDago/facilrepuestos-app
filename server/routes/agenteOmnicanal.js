@@ -135,7 +135,7 @@ const CACHE_AGENTE_TTL_MS = 3 * 60 * 1000;
 
 /**
  * Indexa dinámicamente todas las palabras reales de nombres de repuestos (antes de "PARA")
- * y todos los modelos de vehículos (después de "PARA") presentes en los 3.771 productos del catálogo.
+ * y todos los modelos de vehículos (después de "PARA") presentes en los 9.300+ productos del catálogo.
  */
 function indexarVocabularioYModelosDesdeCatalogo(itemsInventario = []) {
   const palabrasPiezas = new Set();
@@ -226,6 +226,45 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
 
   const palabrasPiezasCatalogo = indexarVocabularioYModelosDesdeCatalogo(itemsInventario);
   const indiceFitmentFrp = construirIndiceFitmentCatalogoFrp(itemsInventario, todosProveedores);
+
+  // Enriquecer en memoria los ítems de `itemsInventario` que en Firestore tenían `marcasCompatibles: []` o `compatibilidadesVehiculo: []`
+  // (ej. los ~170 productos de MG3/MG5/MG6, MD201, CX70, T5 EVO o títulos sin "PARA" que caían en `v_cuarentena` de BigQuery)
+  const itemsPorIdMap = new Map(itemsInventario.map((it) => [it.id, it]));
+  for (const fila of indiceFitmentFrp.filasAplicacion || []) {
+    if (!fila.marca) continue;
+    const it = itemsPorIdMap.get(fila.producto_id);
+    if (!it) continue;
+    if (!Array.isArray(it.marcasCompatibles)) it.marcasCompatibles = [];
+    if (!it.marcasCompatibles.includes(fila.marca)) {
+      it.marcasCompatibles.push(fila.marca);
+    }
+    if (fila.modelo) {
+      if (!it.modelosCompatibles || typeof it.modelosCompatibles !== 'object' || Array.isArray(it.modelosCompatibles)) {
+        it.modelosCompatibles = {};
+      }
+      if (!Array.isArray(it.modelosCompatibles[fila.marca])) {
+        it.modelosCompatibles[fila.marca] = [];
+      }
+      if (!it.modelosCompatibles[fila.marca].includes(fila.modelo)) {
+        it.modelosCompatibles[fila.marca].push(fila.modelo);
+      }
+      if (!Array.isArray(it.compatibilidadesVehiculo)) {
+        it.compatibilidadesVehiculo = [];
+      }
+      if (
+        !it.compatibilidadesVehiculo.some(
+          (c) => c && c.marca === fila.marca && c.modelo === fila.modelo
+        )
+      ) {
+        it.compatibilidadesVehiculo.push({
+          marca: fila.marca,
+          modelo: fila.modelo,
+          anioDesde: fila.anio_desde || null,
+          anioHasta: fila.anio_hasta || null,
+        });
+      }
+    }
+  }
 
   // Sincronizar automáticamente las marcas y modelos descubiertos en `v_agente_catalogo_frp` y proveedores
   for (const mDesc of indiceFitmentFrp.marcasTrabajadas || []) {

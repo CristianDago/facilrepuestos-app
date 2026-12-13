@@ -109,23 +109,25 @@ export const MARCAS_OFICIALES_WORDPRESS_FRP = [
 
 // ─── 2. TABLA DE ALIAS DE MARCAS (`map_marca_alias.csv` + Variantes WordPress) ─
 export const MAP_MARCA_ALIAS_BASE = {
-  // Las 74 marcas canónicas apuntando a sí mismas
+  // Las 75 marcas canónicas apuntando a sí mismas
   ...Object.fromEntries(MARCAS_OFICIALES_WORDPRESS_FRP.map((m) => [m, m])),
-  // Alias oficiales de `map_marca_alias.csv` de Luna + fonética chilena
+  // Alias PUROS de marca (cuando aparecen al inicio del bloque, se remueve el nombre de la marca y lo que sigue es el modelo)
   'CITROËN': 'CITROEN',
   'MERCEDES BENZ': 'MERCEDES-BENZ',
   MERCEDES: 'MERCEDES-BENZ',
   MB: 'MERCEDES-BENZ',
   'ALFA-ROMEO': 'ALFA ROMEO',
+  ALFAROMEO: 'ALFA ROMEO',
   'LAND-ROVER': 'LAND ROVER',
   LANDROVER: 'LAND ROVER',
-  ARRIZO: 'CHERY',
-  AUMARK: 'FOTON',
+  'BAIC YINXIANG': 'BAIC',
   BRILLANCE: 'BRILLIANCE',
   BRILANCE: 'BRILLIANCE',
+  BRILIANCE: 'BRILLIANCE',
   'BYD AUTO': 'BYD',
   CHANA: 'CHANGAN',
   CHANAGAN: 'CHANGAN',
+  CHANGA: 'CHANGAN',
   SHANGAN: 'CHANGAN',
   CHANGHE: 'CHANGAN',
   CHETY: 'CHERY',
@@ -135,6 +137,7 @@ export const MAP_MARCA_ALIAS_BASE = {
   CHEVY: 'CHEVROLET',
   DFK: 'DFSK',
   DSFK: 'DFSK',
+  DFKS: 'DFSK',
   'DFM MOTOR': 'DFM',
   DFLM: 'DFM',
   DONGFENG: 'DFM',
@@ -142,57 +145,193 @@ export const MAP_MARCA_ALIAS_BASE = {
   DONFENG: 'DFM',
   DANFENG: 'DFM',
   DONFEN: 'DFM',
-  EC7: 'GEELY',
-  FOISON: 'LIFAN',
-  'LIFAN FOISON': 'LIFAN',
   FOTONO: 'FOTON',
-  FULWIN: 'CHERY',
+  PHOTON: 'FOTON',
+  'MITSUBISHI FUSO': 'FUSO',
+  'GAC MOTOR': 'GAC',
   GEELI: 'GEELY',
   GEELLY: 'GEELY',
+  GELY: 'GEELY',
   GELLY: 'GEELY',
   JILI: 'GEELY',
-  'GRAND TIGGO': 'CHERY',
   'GREAT WALL HAVAL': 'HAVAL',
   GREATWALL: 'GREAT WALL',
+  'GREAT-WALL': 'GREAT WALL',
   'GRET WALL': 'GREAT WALL',
   GW: 'GREAT WALL',
   GWM: 'GREAT WALL',
-  GS4: 'GAC',
   HAFEY: 'HAFEI',
-  HOVER: 'GREAT WALL',
   HIUNDAY: 'HYUNDAI',
   HYUNDAY: 'HYUNDAI',
   HUNDAY: 'HYUNDAI',
   'JAC MOTORS': 'JAC',
   YAC: 'JAC',
-  JOYEAR: 'DFM',
+  JA: 'JAC',
+  JIMBEI: 'JINBEI',
+  JINBEY: 'JINBEI',
   LDV: 'MAXUS',
   'MAXUS LDV': 'MAXUS',
-  M201: 'CHANGAN',
-  MD201: 'CHANGAN',
-  MS201: 'CHANGAN',
   'MG MOTOR': 'MG',
   'MORRIS GARAGES': 'MG',
-  MINYI: 'HAFEI',
   NISAN: 'NISSAN',
   PEULLOT: 'PEUGEOT',
   PEYOT: 'PEUGEOT',
-  POER: 'GREAT WALL',
-  RICH: 'ZNA',
+  SWM: 'SHINERAY',
   SANGYONG: 'SSANGYONG',
   'SSANG YONG': 'SSANGYONG',
   SUBARO: 'SUBARU',
   SUSUKI: 'SUZUKI',
   ZUZUKI: 'SUZUKI',
-  TERRACOTA: 'FOTON',
-  TIGGO: 'CHERY',
-  VIGUS: 'JMC',
   VW: 'VOLKSWAGEN',
   WOLKSWAGEN: 'VOLKSWAGEN',
-  WINGLE: 'GREAT WALL',
   'ZNA NISSAN': 'ZNA',
   ZOYTE: 'ZOTYE',
   'ZX AUTO': 'ZX',
+  ZXAUTO: 'ZX',
+};
+
+// Modelos que cuando aparecen directo después de "PARA" (sin el nombre de la marca antes, ej. "para MG3, MG5" o "para MD201, MS201" o "para GRAND TIGGO")
+// identifican la marca Y a la vez se conservan como nombre del modelo (no se recortan del texto de modelos).
+export const MODELOS_INICIO_BLOQUE_A_MARCA = {
+  MG3: 'MG',
+  MG5: 'MG',
+  MG6: 'MG',
+  'MG ZS': 'MG',
+  'MG ZX': 'MG',
+  'MG GT': 'MG',
+  'MG GS': 'MG',
+  'MG RX5': 'MG',
+  'MG 350': 'MG',
+  'MG 360': 'MG',
+  'MG 550': 'MG',
+  'MG 750': 'MG',
+  RX5: 'MG',
+  'GRAND TIGGO': 'CHERY',
+  TIGGO: 'CHERY',
+  ARRIZO: 'CHERY',
+  FULWIN: 'CHERY',
+  FACE: 'CHERY',
+  BEAT: 'CHERY',
+  IQ: 'CHERY',
+  S21: 'CHERY',
+  DESTINY: 'CHERY',
+  MD201: 'CHANGAN',
+  MS201: 'CHANGAN',
+  M201: 'CHANGAN',
+  CM5: 'CHANGAN',
+  CM10: 'CHANGAN',
+  CS15: 'CHANGAN',
+  CS35: 'CHANGAN',
+  CS55: 'CHANGAN',
+  CS75: 'CHANGAN',
+  CX70: 'CHANGAN',
+  A500: 'CHANGAN',
+  EADO: 'CHANGAN',
+  ALSVIN: 'CHANGAN',
+  HUNTER: 'CHANGAN',
+  BENNI: 'CHANGAN',
+  HONOR: 'CHANGAN',
+  COOLRAY: 'GEELY',
+  EMGRAND: 'GEELY',
+  AZKARRA: 'GEELY',
+  OKAVANGO: 'GEELY',
+  GX3: 'GEELY',
+  LC: 'GEELY',
+  EC7: 'GEELY',
+  MK: 'GEELY',
+  CK: 'GEELY',
+  SL: 'GEELY',
+  POER: 'GREAT WALL',
+  WINGLE: 'GREAT WALL',
+  HOVER: 'GREAT WALL',
+  VOLEEX: 'GREAT WALL',
+  FLORID: 'GREAT WALL',
+  DEER: 'GREAT WALL',
+  SAFE: 'GREAT WALL',
+  SOCOOL: 'GREAT WALL',
+  H3: 'GREAT WALL',
+  H5: 'GREAT WALL',
+  M4: 'GREAT WALL',
+  C30: 'GREAT WALL',
+  JOLION: 'HAVAL',
+  DARGO: 'HAVAL',
+  H2: 'HAVAL',
+  H6: 'HAVAL',
+  H7: 'HAVAL',
+  'T5 EVO': 'DFM',
+  'T5 L': 'DFM',
+  T5L: 'DFM',
+  JOYEAR: 'DFM',
+  SX5: 'DFM',
+  SX6: 'DFM',
+  AX4: 'DFM',
+  AX5: 'DFM',
+  AX7: 'DFM',
+  S30: 'DFM',
+  H30: 'DFM',
+  A30: 'DFM',
+  S50: 'DFM',
+  S500: 'DFM',
+  S1: 'JAC',
+  S2: 'JAC',
+  S3: 'JAC',
+  S5: 'JAC',
+  JS2: 'JAC',
+  JS3: 'JAC',
+  JS4: 'JAC',
+  JS6: 'JAC',
+  JS8: 'JAC',
+  J2: 'JAC',
+  J3: 'JAC',
+  J4: 'JAC',
+  J5: 'JAC',
+  J6: 'JAC',
+  'GRAND S3': 'JAC',
+  REFINE: 'JAC',
+  SUNRAY: 'JAC',
+  T6: 'JAC',
+  T8: 'JAC',
+  X200: 'JAC',
+  URBAN: 'JAC',
+  TOURING: 'JMC',
+  VIGUS: 'JMC',
+  CONQUER: 'JMC',
+  CARRYING: 'JMC',
+  'LIFAN FOISON': 'LIFAN',
+  FOISON: 'LIFAN',
+  X50: 'LIFAN',
+  X60: 'LIFAN',
+  X70: 'LIFAN',
+  MYWAY: 'LIFAN',
+  MIDI: 'FOTON',
+  AUMARK: 'FOTON',
+  TERRACOTA: 'FOTON',
+  TUNLAND: 'FOTON',
+  GRATOUR: 'FOTON',
+  VIEW: 'FOTON',
+  KAUSAY: 'FOTON',
+  TM3: 'FOTON',
+  GLORY: 'DFSK',
+  KONECT: 'BRILLIANCE',
+  EUPHORIA: 'BRILLIANCE',
+  SPLENDOR: 'BRILLIANCE',
+  FSV: 'BRILLIANCE',
+  FRV: 'BRILLIANCE',
+  HAISE: 'JINBEI',
+  HAICE: 'JINBEI',
+  KONKA: 'JINBEI',
+  MINYI: 'HAFEI',
+  RUIYI: 'HAFEI',
+  ZHONGYI: 'HAFEI',
+  LOBO: 'HAFEI',
+  RICH: 'ZNA',
+  ADMIRAL: 'ZX',
+  'GRAND TIGER': 'ZX',
+  GS3: 'GAC',
+  GS4: 'GAC',
+  GS8: 'GAC',
+  EMKOO: 'GAC',
+  EMZOOM: 'GAC',
 };
 
 // Stopwords de modelo (`map_modelo_stopword` de `20_fitment.sql` — OJO: OLD y NEW NO van acá porque distinguen generación)
@@ -278,15 +417,34 @@ export function construirIndiceFitmentCatalogoFrp(itemsInventario = [], proveedo
     Object.entries(aliasMarcaMap).sort((a, b) => b[0].length - a[0].length);
 
   let aliasOrdenados = obtenerAliasOrdenados();
+  const modelosInicioOrdenados = Object.entries(MODELOS_INICIO_BLOQUE_A_MARCA).sort(
+    (a, b) => b[0].length - a[0].length
+  );
 
   const resolverMarcaAlInicioDeBloque = (bloque = '') => {
     const bTrim = bloque.trim();
+    // 1) Si empieza con un modelo compuesto explícito como "MG3", "MG5", "MG6", "GRAND TIGGO", "MD201", etc.,
+    //    asignar la marca canónica pero CONSERVAR el modelo completo dentro de `textoModelos` para no perderlo.
+    for (const [modPref, canonica] of modelosInicioOrdenados) {
+      if (bTrim === modPref || bTrim.startsWith(`${modPref} `) || bTrim.startsWith(`${modPref},`)) {
+        const modLimpio = modPref.startsWith(`${canonica} `)
+          ? modPref.slice(canonica.length + 1).trim() + bTrim.slice(modPref.length)
+          : bTrim;
+        return {
+          alias: modPref,
+          marcaCanonica: canonica,
+          textoModelos: modLimpio.trim(),
+        };
+      }
+    }
+    // 2) Alias de marca tradicional: recorta el nombre de la marca y deja la lista de modelos
     for (const [alias, canonica] of aliasOrdenados) {
       if (bTrim === alias || bTrim.startsWith(`${alias} `)) {
+        const resto = bTrim.slice(alias.length).trim();
         return {
           alias,
           marcaCanonica: canonica,
-          textoModelos: bTrim.slice(alias.length).trim(),
+          textoModelos: resto,
         };
       }
     }
@@ -306,18 +464,37 @@ export function construirIndiceFitmentCatalogoFrp(itemsInventario = [], proveedo
         ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
         : Number(item.stock || 0);
 
-    // Paso 1 de `20_fitment.sql`: limpiar paréntesis de ofertas ("(OFERTA DICIEMBRE)", "(BODEGAZO)") manteniendo OLD/NEW
+    // Paso 1 de `20_fitment.sql` mejorado: limpiar paréntesis de ofertas manteniendo OLD/NEW,
+    // y reparar errores de tipeo reales del catálogo ("(SIN LADO)para HAFEI", "paraJAC S2", "par CHERY", paréntesis sin cerrar antes de "para").
     const nombreUpper = limpiarTextoSinTildes(item.nombre || '');
     const nombreNorm = nombreUpper
-      .replace(/\((?:OFERTA|BODEGAZO|LIQUIDACION)[^)]*\)/g, ' ')
-      .replace(/\([^)]*$/, ' ')
+      .replace(/\((?:OFERTA|BODEGAZO|LIQUIDACION)[^)]*\)?/g, ' ')
+      .replace(/\((?![^)]*\bPARA?\b)[^)]*$/g, ' ')
+      .replace(/\)PARA\b/g, ') PARA ')
+      .replace(/\bPARA([A-Z]{2,})\b/g, 'PARA $1')
+      .replace(/\bPAR\s+(CHERY|CHANGAN|GREAT WALL|MG|JAC|DFM|DFSK|BYD|GEELY|LIFAN|FOTON|HAVAL|BRILLIANCE)\b/g, 'PARA $1')
       .replace(/\s+/g, ' ')
       .trim();
 
     // Separar por la primera ocurrencia de " PARA "
     const matchPara = nombreNorm.match(/^(.*?)\s+PARA\s+(.*)$/);
-    const tipoPieza = (matchPara ? matchPara[1] : nombreNorm).trim();
-    const textoAplicacion = matchPara ? matchPara[2].trim() : '';
+    let tipoPieza = (matchPara ? matchPara[1] : nombreNorm).trim();
+    let textoAplicacion = matchPara ? matchPara[2].trim() : '';
+
+    // Si en Ailoo olvidaron escribir "PARA" en el título (ej. "BOBINA CHERY IQ OLD 1.1 / DFSK DF2900", "PORTALON LIFAN 620", "BOTONERA TRASERA ARRIZO 3 OLD"),
+    // detectar el corte donde empieza la primera marca o modelo conocido en la segunda mitad del título.
+    if (!textoAplicacion) {
+      const palabrasTit = nombreNorm.split(/\s+/);
+      for (let i = 1; i < palabrasTit.length; i++) {
+        const subResto = palabrasTit.slice(i).join(' ');
+        const det = resolverMarcaAlInicioDeBloque(subResto);
+        if (det.marcaCanonica && (det.textoModelos || i >= 2)) {
+          tipoPieza = palabrasTit.slice(0, i).join(' ').trim();
+          textoAplicacion = subResto;
+          break;
+        }
+      }
+    }
 
     // Si el ítem de un proveedor nuevo trae `marcaVehiculo` explícita aunque no tenga "PARA" en el título, auto-registrarla
     if (item.marcaVehiculo) {
@@ -333,6 +510,84 @@ export function construirIndiceFitmentCatalogoFrp(itemsInventario = [], proveedo
     }
 
     if (!textoAplicacion) {
+      // Si el producto proviene de un Proveedor Local / Bodega Propia y declara `compatibilidadesVehiculo` o `marcasCompatibles` en Firestore,
+      // desglosar cada marca/modelo compatible como fila en `v_agente_catalogo_frp`.
+      const compatListDoc = Array.isArray(item.compatibilidadesVehiculo) ? item.compatibilidadesVehiculo : [];
+      const marcasDoc = Array.isArray(item.marcasCompatibles) ? item.marcasCompatibles : [];
+      if (compatListDoc.length > 0) {
+        for (const c of compatListDoc) {
+          const mNorm = limpiarTextoSinTildes(c.marca || '');
+          const marcaCan = aliasMarcaMap[mNorm] || mNorm || null;
+          if (marcaCan) marcasTrabajadasSet.add(marcaCan);
+          const fila = {
+            producto_id: item.id,
+            sku: skuPub,
+            codigo: item.codigo || '',
+            producto: item.nombre || '',
+            tipo_pieza: tipoPieza,
+            precio: Number(item.precioVenta || item.precioCompra || 0),
+            marca: marcaCan,
+            modelo: limpiarTextoSinTildes(c.modelo || '') || null,
+            cilindrada: null,
+            anio_desde: Number(c.anioDesde || item.anioDesde || 0) || null,
+            anio_hasta: Number(c.anioHasta || item.anioHasta || 0) || null,
+            stock: stockVendible,
+            stock_santiago: Math.max(0, Number(item.stockSantiago ?? stockVendible)),
+            stock_rancagua: Math.max(0, Number(item.stockRancagua ?? 0)),
+            ubicacion: String(item.ubicacion || item.ubicacionBodega || '').trim(),
+            disponible: stockVendible > 0,
+            es_soluparts: item.nodoAilooId === 'soluparts',
+            itemOriginal: item,
+          };
+          filasAplicacion.push(fila);
+          if (fila.marca) {
+            if (!porMarca.has(fila.marca)) porMarca.set(fila.marca, []);
+            porMarca.get(fila.marca).push(fila);
+          }
+        }
+        continue;
+      }
+      if (marcasDoc.length > 0) {
+        for (const mRaw of marcasDoc) {
+          const mNorm = limpiarTextoSinTildes(mRaw);
+          if (!mNorm || mNorm === 'MULTIMARCA') continue;
+          const marcaCan = aliasMarcaMap[mNorm] || mNorm;
+          marcasTrabajadasSet.add(marcaCan);
+          const modsDeMarca =
+            item.modelosCompatibles && Array.isArray(item.modelosCompatibles[mRaw]) && item.modelosCompatibles[mRaw].length > 0
+              ? item.modelosCompatibles[mRaw]
+              : [null];
+          for (const modItem of modsDeMarca) {
+            const fila = {
+              producto_id: item.id,
+              sku: skuPub,
+              codigo: item.codigo || '',
+              producto: item.nombre || '',
+              tipo_pieza: tipoPieza,
+              precio: Number(item.precioVenta || item.precioCompra || 0),
+              marca: marcaCan,
+              modelo: modItem ? limpiarTextoSinTildes(modItem) : null,
+              cilindrada: null,
+              anio_desde: Number(item.anioDesde || 0) || null,
+              anio_hasta: Number(item.anioHasta || 0) || null,
+              stock: stockVendible,
+              stock_santiago: Math.max(0, Number(item.stockSantiago ?? stockVendible)),
+              stock_rancagua: Math.max(0, Number(item.stockRancagua ?? 0)),
+              ubicacion: String(item.ubicacion || item.ubicacionBodega || '').trim(),
+              disponible: stockVendible > 0,
+              es_soluparts: item.nodoAilooId === 'soluparts',
+              itemOriginal: item,
+            };
+            filasAplicacion.push(fila);
+            if (fila.marca) {
+              if (!porMarca.has(fila.marca)) porMarca.set(fila.marca, []);
+              porMarca.get(fila.marca).push(fila);
+            }
+          }
+        }
+        continue;
+      }
+
       const marcaFallback = item.marcaVehiculo
         ? aliasMarcaMap[limpiarTextoSinTildes(item.marcaVehiculo)] ||
           limpiarTextoSinTildes(item.marcaVehiculo)
@@ -446,7 +701,13 @@ export function construirIndiceFitmentCatalogoFrp(itemsInventario = [], proveedo
 
         const palabrasModelo = modeloBruto.split(/\s+/).filter(Boolean);
         const palabrasUtiles = palabrasModelo.filter((w) => !MODELO_STOPWORDS.has(w));
-        const modeloLimpio = palabrasUtiles.length > 0 ? palabrasUtiles.join(' ') : null;
+        // Si para marcas comerciales (ej. LIFAN VAN 1.3, GAC GONOW CARGO/TRUCK) el modelo en Ailoo es literalmente "VAN" / "CARGO" / "TRUCK", conservar `modeloBruto` como fallback
+        const modeloLimpio =
+          palabrasUtiles.length > 0
+            ? palabrasUtiles.join(' ')
+            : palabrasModelo.length > 0
+            ? palabrasModelo.join(' ')
+            : null;
 
         if (modeloLimpio && marcaEfectiva) {
           const baseMod = palabrasUtiles[0];

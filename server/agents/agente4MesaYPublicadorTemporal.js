@@ -28,7 +28,10 @@ import {
 import { evaluarLogisticaYDespachoAgente3 } from './agente3LogisticaYProveedores.js';
 import { obtenerConfiguracionAgentesIA } from './configAgentesService.js';
 
-const GCP_PROJECT = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'facilrepuestos-prod';
+const GCP_PROJECT =
+  process.env.GCP_PROJECT ||
+  process.env.GOOGLE_CLOUD_PROJECT ||
+  'gen-lang-client-0500452328';
 const GEMINI_MODEL_DEFAULT = process.env.GEMINI_AGENT_MODEL || 'gemini-2.5-flash';
 
 /**
@@ -1164,10 +1167,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
       }
     }
 
-    // 2) Probar Vertex AI con los tokens candidatos disponibles
+    // 2) Probar Vertex AI con los tokens candidatos disponibles (incluyendo el proyecto de Cloud Run activo y soluparts)
     if (!parsed && tokensGcp.length > 0) {
-      const proyectosVertex = Array.from(new Set([GCP_PROJECT, 'soluparts-mostrador-prod']));
-      const ubicacionesVertex = ['us-central1', 'global'];
+      const proyectosVertex = Array.from(
+        new Set([GCP_PROJECT, 'gen-lang-client-0500452328', 'soluparts-mostrador-prod', 'facilrepuestos-prod'])
+      );
+      const ubicacionesVertex = ['global', 'us-central1', 'southamerica-west1'];
 
       for (const tok of tokensGcp) {
         if (parsed) break;
@@ -1389,12 +1394,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
                 }
               }
             } else {
-              // Es una foto de pieza mecánica sin texto impreso (ej. bomba de embrague instalada bajo el capot)
+              // Regla imagen.py de Luna: cuando es foto de pieza/vehículo sin texto impreso, NO inventar ni copiar el nombre del carrito en `textoSintetizadoBusqueda`
+              // para no sobrescribir ni contaminar la búsqueda del cliente con un producto equivocado del carrito.
               if (esPiezaMecanica) {
-                const piezaCtx = ctxRepStr || 'Pieza mecánica en vehículo';
                 parsed = {
                   transcripcionAudio: '',
-                  repuestoDetectado: ctxRepStr || '',
+                  repuestoDetectado: '',
                   codigoOemDetectado: '',
                   patenteDetectada: '',
                   vinDetectado: '',
@@ -1402,10 +1407,8 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
                   modeloVehiculo: '',
                   anioVehiculo: '',
                   motorVehiculo: '',
-                  descripcionVisual: ctxRepStr
-                    ? `Muestra física instalada en el vehículo correspondiente a ${ctxRepStr}`
-                    : 'Fotografía de pieza / componente mecánico instalado en el vehículo',
-                  textoSintetizadoBusqueda: piezaCtx,
+                  descripcionVisual: 'Fotografía de la pieza / ubicación en el vehículo enviada por el cliente',
+                  textoSintetizadoBusqueda: '',
                 };
               }
             }
@@ -1416,12 +1419,12 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
       }
     }
 
-    // 4) Si las APIs externas no respondieron pero el cliente envió una foto teniendo un repuesto en conversación,
-    //    registrar la recepción de la muestra visual del repuesto en conversación para responderle con contexto
-    if (!parsed && mediaImagen?.base64 && ctxRepStr) {
+    // 4) Si las APIs externas no respondieron pero el cliente envió una foto,
+    //    registrar la recepción de la fotografía sin inyectar el nombre del carrito en `textoSintetizadoBusqueda` (Regla imagen.py Luna).
+    if (!parsed && mediaImagen?.base64) {
       parsed = {
         transcripcionAudio: '',
-        repuestoDetectado: ctxRepStr,
+        repuestoDetectado: '',
         codigoOemDetectado: '',
         patenteDetectada: '',
         vinDetectado: '',
@@ -1429,8 +1432,8 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
         modeloVehiculo: '',
         anioVehiculo: '',
         motorVehiculo: '',
-        descripcionVisual: `Fotografía de muestra enviada para confirmar ${ctxRepStr}`,
-        textoSintetizadoBusqueda: ctxRepStr,
+        descripcionVisual: 'Fotografía de muestra enviada por el cliente',
+        textoSintetizadoBusqueda: '',
       };
     }
 

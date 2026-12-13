@@ -29,7 +29,10 @@ import {
 import { esItemStockPropioOlivares224 } from '../agents/agente2BuscadorErp.js';
 import { obtenerConfiguracionAgentesIA } from '../agents/configAgentesService.js';
 
-const GCP_PROJECT = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'facilrepuestos-prod';
+const GCP_PROJECT =
+  process.env.GCP_PROJECT ||
+  process.env.GOOGLE_CLOUD_PROJECT ||
+  'gen-lang-client-0500452328';
 const GEMINI_MODEL = process.env.GEMINI_AGENT_MODEL || 'gemini-4.0-neon';
 
 const googleAuth = new google.auth.GoogleAuth({

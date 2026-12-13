@@ -1487,11 +1487,14 @@ async function consultarCerebroLunaSoluparts({
 
     if (!promptLuna) return { itemsEncontrados: [], respuestaLuna: '' };
 
+    const sesionLunaPersistente =
+      `frp-luna-${String(sesionId || 'anon').replace(/[^a-zA-Z0-9-]/g, '').slice(-28)}` || 'frp-luna-anon';
+
     const resp = await fetch(endpointLuna, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        sesion: `frp-copilot-${String(sesionId || 'anon').slice(-20)}-${Date.now()}`,
+        sesion: sesionLunaPersistente,
         texto: promptLuna,
       }),
       signal: AbortSignal.timeout(16000),
@@ -1929,35 +1932,70 @@ function extraerRepuestoYCategoria(texto = '', vehiculo = null) {
 function extraerNegacionesYCorreccionesAgente1(texto = '', carritoActual = []) {
   let textoLimpio = String(texto || '');
   const palabrasExcluidasSet = new Set();
+  const skusExcluidosSet = new Set();
+  let esFraseCorrectiva = false;
 
-  // 1) Detectar cláusulas con "no el/la/los/las <pieza>" o "sin <pieza>"
-  const regexClausulaNegada =
-    /(?:[,;.]|\bpero\b|\by\b|^)\s*(?:no\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+|quiero\s+(?:el\s+|la\s+|los\s+|las\s+)?|busco\s+(?:el\s+|la\s+|los\s+|las\s+)?|es\s+(?:el\s+|la\s+|los\s+|las\s+)?)?|sin\s+(?:el\s+|la\s+|los\s+|las\s+)?)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20}(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20})?)/gi;
-
-  textoLimpio = textoLimpio.replace(regexClausulaNegada, (matchCompleto, grupoNegado) => {
-    const normNeg = normalizarTextoAutomotriz(grupoNegado)
+  // 0) Patrón "no es/quiero el <X> sino / si no / solo <Y>" (ej. "No quiero el parachoque solo marco bisel", "No es el bisel neblinero si no el marco bisel que se ve en la foto")
+  const regexNoXSinoY =
+    /\bno\s+(?:es|quiero|busco|necesito)\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+)?([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9\s]{3,35}?)\s+(?:sino|si\s+no|solo|solamente|mas\s+bien)\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+)?([A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9\s]{3,60})/i;
+  const matchSino = textoLimpio.match(regexNoXSinoY);
+  if (matchSino) {
+    esFraseCorrectiva = true;
+    const negadoRaw = normalizarTextoAutomotriz(matchSino[1])
       .toUpperCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
-    for (const w of normNeg.split(/\s+/).filter((t) => t.length >= 3 && !STOPWORDS_BUSQUEDA.has(t))) {
-      palabrasExcluidasSet.add(w);
-      if (w.endsWith('ES') && w.length > 4) palabrasExcluidasSet.add(w.slice(0, -2));
-      if (w.endsWith('S') && w.length > 3) palabrasExcluidasSet.add(w.slice(0, -1));
+    const pedidoRaw = normalizarTextoAutomotriz(matchSino[2])
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\bQUE\s+SE\s+VE\s+EN\s+LA\s+FOTO\b/g, '')
+      .trim();
+    const palabrasPedidas = new Set(pedidoRaw.split(/\s+/).filter(Boolean));
+    for (const w of negadoRaw.split(/\s+/).filter((t) => t.length >= 3 && !STOPWORDS_BUSQUEDA.has(t))) {
+      // No excluir palabras que también forman parte de lo que el cliente SÍ pide o que son ubicaciones (NEBLINERO)
+      if (!palabrasPedidas.has(w) && w !== 'NEBLINERO') {
+        palabrasExcluidasSet.add(w);
+      }
     }
-    return ' ';
-  });
+    if (Array.isArray(carritoActual)) {
+      for (const it of carritoActual) {
+        if (it?.skuPublicoFrp) skusExcluidosSet.add(String(it.skuPublicoFrp).toUpperCase());
+      }
+    }
+    textoLimpio = pedidoRaw;
+  } else {
+    // 1) Detectar cláusulas con "no el/la/los/las <pieza>" o "sin <pieza>"
+    const regexClausulaNegada =
+      /(?:[,;.]|\bpero\b|\by\b|^)\s*(?:no\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+|quiero\s+(?:el\s+|la\s+|los\s+|las\s+)?|busco\s+(?:el\s+|la\s+|los\s+|las\s+)?|es\s+(?:el\s+|la\s+|los\s+|las\s+)?)?|sin\s+(?:el\s+|la\s+|los\s+|las\s+)?)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20}(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,20})?)/gi;
+
+    textoLimpio = textoLimpio.replace(regexClausulaNegada, (matchCompleto, grupoNegado) => {
+      esFraseCorrectiva = true;
+      const normNeg = normalizarTextoAutomotriz(grupoNegado)
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      for (const w of normNeg.split(/\s+/).filter((t) => t.length >= 3 && !STOPWORDS_BUSQUEDA.has(t))) {
+        palabrasExcluidasSet.add(w);
+        if (w.endsWith('ES') && w.length > 4) palabrasExcluidasSet.add(w.slice(0, -2));
+        if (w.endsWith('S') && w.length > 3) palabrasExcluidasSet.add(w.slice(0, -1));
+      }
+      return ' ';
+    });
+  }
 
   // 2) Si el cliente corrige con "pero busco el <X>" / "pero necesito el <X>" teniendo un ítem en el carrito cuya primera palabra NO está en <X>,
-  //    excluir automáticamente esa primera palabra errónea del ítem anterior (ej. tenía "CORREA ACCESORIO - ALTERNADOR" y dice "Pero busco el alternador" -> excluye "CORREA")
+  //    excluir automáticamente esa primera palabra errónea del ítem anterior y su SKU.
   const normTextoActual = normalizarTextoAutomotriz(textoLimpio)
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
-  const esFraseCorrectiva = /\b(PERO\s+(?:BUSCO|NECESITO|QUIERO|PEDI)|NO\s+ES\s+ES[EA]|TE\s+PEDI)\b/.test(
-    normTextoActual
-  );
+  if (/\b(PERO\s+(?:BUSCO|NECESITO|QUIERO|PEDI)|NO\s+ES\s+ES[EA]|TE\s+PEDI)\b/.test(normTextoActual)) {
+    esFraseCorrectiva = true;
+  }
   if (esFraseCorrectiva && Array.isArray(carritoActual) && carritoActual.length > 0) {
     for (const it of carritoActual) {
+      if (it?.skuPublicoFrp) skusExcluidosSet.add(String(it.skuPublicoFrp).toUpperCase());
       const primeraPalabraItem = String(it.nombre || '')
         .toUpperCase()
         .normalize('NFD')
@@ -1967,7 +2005,8 @@ function extraerNegacionesYCorreccionesAgente1(texto = '', carritoActual = []) {
       if (
         primeraPalabraItem &&
         primeraPalabraItem.length >= 4 &&
-        !normTextoActual.includes(primeraPalabraItem)
+        !normTextoActual.includes(primeraPalabraItem) &&
+        !['MOLDURA', 'MARCO', 'BISEL'].includes(primeraPalabraItem)
       ) {
         palabrasExcluidasSet.add(primeraPalabraItem);
       }
@@ -1977,6 +2016,7 @@ function extraerNegacionesYCorreccionesAgente1(texto = '', carritoActual = []) {
   return {
     textoSinNegaciones: textoLimpio.replace(/\s+/g, ' ').trim() || String(texto || '').trim(),
     palabrasExcluidas: Array.from(palabrasExcluidasSet),
+    skusExcluidos: Array.from(skusExcluidosSet),
     esFraseCorrectiva,
   };
 }
@@ -1986,10 +2026,8 @@ function extraerNegacionesYCorreccionesAgente1(texto = '', carritoActual = []) {
  * o listas con viñetas/saltos de línea como en C01, C08, C12, C51 de Luna) en sub-consultas individuales.
  */
 function extraerMultiplesRepuestos(texto = '', vehiculo = null, carritoActual = []) {
-  const { textoSinNegaciones, palabrasExcluidas } = extraerNegacionesYCorreccionesAgente1(
-    texto,
-    carritoActual
-  );
+  const { textoSinNegaciones, palabrasExcluidas, skusExcluidos, esFraseCorrectiva } =
+    extraerNegacionesYCorreccionesAgente1(texto, carritoActual);
   const textoNorm = normalizarTextoAutomotriz(textoSinNegaciones);
 
   // Separar por saltos de línea, viñetas, comas o conjunción " y " / " + " cuando separan piezas distintas (sin partir guiones internos de SKUs como FRP-SOL-PIO-REV-001)
@@ -2011,6 +2049,8 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null, carritoActual = 
       fragmentoOriginal: frag,
       tienePiezaReal: contieneRepuestoRealOCodigo(frag, info.tokensRepuesto),
       palabrasExcluidas,
+      skusExcluidos,
+      esFraseCorrectiva,
       ...info,
     });
   }
@@ -2024,6 +2064,8 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null, carritoActual = 
     listaFinal.push({
       fragmentoOriginal: textoNorm,
       palabrasExcluidas,
+      skusExcluidos,
+      esFraseCorrectiva,
       ...extraerRepuestoYCategoria(textoNorm, vehiculo),
     });
   }
@@ -2036,8 +2078,10 @@ function extraerMultiplesRepuestos(texto = '', vehiculo = null, carritoActual = 
  * (ej. "Espero", "Sigo esperando", "Gracias", "Ok", "¿Aún nada?", "Valor?") para NO duplicar tickets (Caso C25/C36 Luna).
  */
 function esMensajeSeguimientoOCortesia(texto = '') {
-  const limpio = String(texto || '')
-    .trim()
+  const raw = String(texto || '').trim();
+  if (/^[👍👌✅🙌🤝🙏👏💪]+$/u.test(raw)) return true;
+
+  const limpio = raw
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
@@ -2680,7 +2724,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
+    const esEmojiConfirmacion = /^[👍👌✅🙌🤝]+$/u.test(String(textoBruto || '').trim());
     const confirmaBusqueda =
+      esEmojiConfirmacion ||
       /^(si|sii+|dale|bueno|ya|ok|okay|por\s*favor|porfa|buscalo|busquenlo|me\s+parece|claro|obvio|de\s+acuerdo|perfecto|espero|te\s+espero|si\s+porfa|si\s+por\s+favor|si\s+dale|dale\s+porfa)\b/i.test(
         textoLimpioConf
       ) ||
@@ -3793,6 +3839,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       'GUARDAFANGO',
       'EMBELLECEDOR',
       'MOLDURA',
+      'MARCO',
       'REFLECTANTE',
       'BISEL',
       'PASADOR',
@@ -3803,10 +3850,25 @@ export async function ejecutarCascadaAgenteOmnicanal({
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
     const piezasClaveEnSub = sub.tokensRepuesto.filter((t) => PIEZAS_CLAVE_NOMBRE.includes(t));
     const pideReversa = sub.tokensRepuesto.includes('REVERSA');
-    const pideIzquierdo = sub.tokensRepuesto.some((t) => /^(IZQUIERD[OA]S?|LH|PILOTO|CONDUCTOR)$/.test(t));
-    const pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));
-    const pideDelantero = sub.tokensRepuesto.some((t) => /^DELANTER[OA]S?$/.test(t));
-    const pideTrasero = sub.tokensRepuesto.some((t) => /^TRASER[OA]S?$/.test(t));
+    let pideIzquierdo = sub.tokensRepuesto.some((t) => /^(IZQUIERD[OA]S?|LH|PILOTO|CONDUCTOR)$/.test(t));
+    let pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));
+    let pideDelantero = sub.tokensRepuesto.some((t) => /^DELANTER[OA]S?$/.test(t));
+    let pideTrasero = sub.tokensRepuesto.some((t) => /^TRASER[OA]S?$/.test(t));
+
+    // Herencia de lado/posición en correcciones: si el cliente corrige la pieza ("No quiero el parachoque solo marco bisel")
+    // sin volver a escribir el lado ("derecho" / "izquierdo") que ya había indicado en un mensaje previo de la misma sesión, heredarlo.
+    if (!pideIzquierdo && !pideDerecho && Array.isArray(sesion?.mensajes) && sesion.mensajes.length > 0) {
+      const textosPreviosCliente = sesion.mensajes
+        .filter((m) => m.autor === 'cliente' && m.texto && !/^\[Adjunto|^📷/i.test(String(m.texto).trim()))
+        .slice(-6)
+        .map((m) => normalizarTextoAutomotriz(String(m.texto)).toUpperCase())
+        .join(' ');
+      const habiaDerecho = /\b(DERECH[OA]S?|RH|COPILOTO)\b/.test(textosPreviosCliente);
+      const habiaIzquierdo = /\b(IZQUIERD[OA]S?|LH|PILOTO)\b/.test(textosPreviosCliente);
+      if (habiaDerecho && !habiaIzquierdo) pideDerecho = true;
+      else if (habiaIzquierdo && !habiaDerecho) pideIzquierdo = true;
+    }
+
     const pideAmbosLados = pideIzquierdo && pideDerecho;
     const pideParODos =
       pideAmbosLados ||
@@ -3816,12 +3878,20 @@ export async function ejecutarCascadaAgenteOmnicanal({
           sub.tokensRepuesto.includes('MENSULA')));
 
     // Validador estricto del Agente 2 (aplicado tanto al catálogo local como a los SKUs sugeridos por el Co-Piloto de Luna):
-    // 1) Bloquea cualquier palabra excluida explícitamente por el cliente ("no los metales", "pero busco el alternador").
-    // 2) Exige que el sustantivo principal (cabeza) del producto no sea un accesorio/sub-pieza no pedido (ej. CORREA cuando piden ALTERNADOR, o METAL cuando piden AXIAL).
+    // 1) Bloquea cualquier palabra o SKU excluido explícitamente por el cliente ("no los metales", "no quiero el parachoque solo marco bisel").
+    // 2) Exige que el sustantivo principal (cabeza) del producto coincida con la familia pedida (y nunca devuelva un PARACHOQUE completo cuando piden MARCO/BISEL/MOLDURA/REJILLA/MENSULA).
     // 3) Descarta de raíz lados opuestos (IZQUIERDO vs DERECHO) y posiciones opuestas (DELANTERO vs TRASERO).
-    const cumpleReglasEstrictasAgente2 = (nombrePiezaSinVeh = '') => {
+    const cumpleReglasEstrictasAgente2 = (nombrePiezaSinVeh = '', skuCandidato = '') => {
       const piezaUpper = String(nombrePiezaSinVeh || '').trim();
       if (!piezaUpper) return false;
+
+      if (
+        skuCandidato &&
+        Array.isArray(sub.skusExcluidos) &&
+        sub.skusExcluidos.includes(String(skuCandidato).toUpperCase())
+      ) {
+        return false;
+      }
 
       // Regla A: Exclusiones explícitas del cliente (Agente 1 -> Agente 2)
       if (Array.isArray(sub.palabrasExcluidas) && sub.palabrasExcluidas.length > 0) {
@@ -3834,12 +3904,37 @@ export async function ejecutarCascadaAgenteOmnicanal({
       // Regla B: Validación de Sustantivo Principal (Cabeza de pieza)
       const sinPrefijoSet = piezaUpper.replace(/^(?:JUEGO|SET|KIT|PAR)\s+(?:DE\s+)?/, '').trim();
       const cabezaProducto = sinPrefijoSet.split(/[\s-]+/)[0] || '';
+
+      // Regla B.1: Si el cliente menciona cualquier sub-pieza de carrocería (MARCO, BISEL, MOLDURA, REJILLA, GRILLA, MENSULA, SOPORTE, CROMADO, REFLECTANTE, ALMA),
+      // jamás devolver el PARACHOQUE completo aunque la frase diga "marco bisel derecho parachoque".
+      const SUBPIEZAS_PARACHOQUE = [
+        'MARCO', 'BISEL', 'MOLDURA', 'EMBELLECEDOR', 'CROMADO',
+        'REJILLA', 'GRILLA', 'MENSULA', 'SOPORTE', 'REFLECTANTE', 'ALMA', 'REFUERZO', 'SPOILER', 'LIP',
+      ];
+      if (
+        (cabezaProducto === 'PARACHOQUE' || cabezaProducto === 'PARACHOQUES') &&
+        sub.tokensRepuesto.some((t) => SUBPIEZAS_PARACHOQUE.includes(t))
+      ) {
+        return false;
+      }
+
+      // Regla B.2: Si el cliente pide explícitamente "MARCO" (ej. "marco bisel", "No es el bisel neblinero sino el marco bisel"),
+      // y el producto empieza por "BISEL NEBLINERO" sin ser MARCO ni MOLDURA, priorizar MOLDURA MARCO.
+      if (
+        sub.esFraseCorrectiva &&
+        sub.tokensRepuesto.includes('MARCO') &&
+        cabezaProducto === 'BISEL' &&
+        !/\b(MARCO|MOLDURA)\b/.test(piezaUpper)
+      ) {
+        return false;
+      }
+
       const CABEZAS_SUBPIEZA_ESTRICTO = [
         { cabezas: ['CORREA', 'CORREAS'], requiereAlguno: ['CORREA', 'CORREAS', 'PK'] },
         { cabezas: ['POLEA', 'POLEAS'], requiereAlguno: ['POLEA', 'POLEAS', 'TENSOR'] },
         { cabezas: ['TENSOR', 'TENSORES'], requiereAlguno: ['TENSOR', 'TENSORES', 'POLEA'] },
         { cabezas: ['METAL', 'METALES'], requiereAlguno: ['METAL', 'METALES', 'BANCADA'] },
-        { cabezas: ['SOPORTE', 'SOPORTES'], requiereAlguno: ['SOPORTE', 'SOPORTES', 'MENSULA'] },
+        { cabezas: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'], requiereAlguno: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'] },
         { cabezas: ['MANGUERA', 'MANGUERAS', 'CANERIA', 'CANERIAS'], requiereAlguno: ['MANGUERA', 'CANERIA', 'TUBO', 'FLEXIBLE'] },
         { cabezas: ['DEPOSITO', 'RESERVORIO'], requiereAlguno: ['DEPOSITO', 'RESERVORIO', 'BOTELLA', 'ENVASE'] },
         { cabezas: ['TAPA', 'TAPAS'], requiereAlguno: ['TAPA', 'TAPAS'] },
@@ -3850,7 +3945,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         { cabezas: ['GUARDAPOLVO', 'GUARDAPOLVOS'], requiereAlguno: ['GUARDAPOLVO', 'FUELLE'] },
         { cabezas: ['HORQUILLA', 'HORQUILLAS'], requiereAlguno: ['HORQUILLA'] },
         { cabezas: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'], requiereAlguno: ['PIOLA', 'CABLE', 'SELECTORA'] },
-        { cabezas: ['CROMADO', 'MOLDURA', 'BISEL', 'MARCO', 'EMBELLECEDOR', 'REFLECTANTE', 'MENSULA', 'REJILLA', 'GRILLA', 'PASADOR'], requiereAlguno: [cabezaProducto] },
+        { cabezas: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR', 'CROMADO'], requiereAlguno: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR', 'CROMADO'] },
+        { cabezas: ['REJILLA', 'GRILLA'], requiereAlguno: ['REJILLA', 'GRILLA', 'MASCARA'] },
+        { cabezas: ['REFLECTANTE', 'PASADOR'], requiereAlguno: [cabezaProducto] },
       ];
       for (const reglaCab of CABEZAS_SUBPIEZA_ESTRICTO) {
         if (reglaCab.cabezas.includes(cabezaProducto)) {
@@ -3928,6 +4025,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
       PORTALON: ['PORTALON', 'MALETERO'],
       MALETERO: ['MALETERO', 'PORTALON'],
       MENSULA: ['MENSULA', 'SOPORTE'],
+      MARCO: ['MARCO', 'MOLDURA', 'BISEL', 'EMBELLECEDOR'],
+      BISEL: ['BISEL', 'MOLDURA', 'MARCO', 'EMBELLECEDOR'],
+      MOLDURA: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR'],
+      EMBELLECEDOR: ['EMBELLECEDOR', 'MOLDURA', 'MARCO', 'BISEL'],
       MANGUETA: ['MANGUETA', 'PORTAMAZA', 'MUNON'],
       PORTAMAZA: ['PORTAMAZA', 'MANGUETA', 'MUNON'],
       MUNON: ['MUNON', 'MANGUETA', 'PORTAMAZA'],
@@ -3977,8 +4078,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         // para que "8 VALVULAS" o "CON TURBO" en la lista de vehículos compatibles no haga match falso con una válvula o un turbo.
         const nombrePiezaSinVehiculos = nombreItemNorm.split(/\s+PARA\s+/)[0].trim();
 
-        // Aplicar bloqueo duro de las 3 Reglas del Agente 2 (palabras excluidas, cabeza de pieza y lado/posición opuesta)
-        if (!cumpleReglasEstrictasAgente2(nombrePiezaSinVehiculos)) {
+        // Aplicar bloqueo duro de las 3 Reglas del Agente 2 (palabras/SKUs excluidos, cabeza de pieza y lado/posición opuesta)
+        if (!cumpleReglasEstrictasAgente2(nombrePiezaSinVehiculos, skuItemUpper)) {
           return { item, scoreRepuesto: -50, scoreVehiculo: 0, scoreTotal: -50 };
         }
 
@@ -4381,14 +4482,23 @@ export async function ejecutarCascadaAgenteOmnicanal({
           : 1
       );
 
-    // ─── CO-PILOTO EN VIVO CON EL CEREBRO DE LUNA (SOLUPARTS CONVERSATIONAL ANALYTICS) ───
-    // Si el buscador local no encontró candidatos o si el cliente solo indicó la marca sin modelo (ej. "BUSCA SET PIOLA CAMBIO DANFENG"),
-    // consultamos en tiempo real el cerebro de Luna (`soluparts-chat` sobre BigQuery `v_agente_catalogo`) para rescatar los SKUs exactos
-    // con la curación y fitment de Soluparts, filtrando estrictamente por stock real en Santiago/Rancagua.
-    if (candidatosSub.length === 0 || esSoloMarcaSinModelo) {
+    // ─── MOTOR HÍBRIDO LUNA-FIRST + MULTI-PROVEEDOR (ALTERNATIVA 1) ──────────
+    // Consultamos en vivo al cerebro de Luna (`soluparts-chat` sobre BigQuery `v_agente_catalogo` con `sesionId` persistente)
+    // cuando no hay candidatos locales, cuando es solo marca sin modelo, cuando el cliente corrige/niega una pieza
+    // o cuando la frase combina múltiples sustantivos de piezas (ej. "marco bisel negro derecho parachoque").
+    // Los ítems de Stock Propio Olivares 224 o Proveedores Locales ERP (`nodoAilooId !== 'soluparts'`) mantienen siempre el 1° lugar.
+    const requiereCerebroLuna =
+      !skuBuscadoExplicito &&
+      (candidatosSub.length === 0 ||
+        esSoloMarcaSinModelo ||
+        sub.esFraseCorrectiva ||
+        (Array.isArray(sub.palabrasExcluidas) && sub.palabrasExcluidas.length > 0) ||
+        piezasClaveEnSub.length >= 2);
+
+    if (requiereCerebroLuna) {
       const consultaCopiloto = await consultarCerebroLunaSoluparts({
         sesionId: sesion?.id || '',
-        textoConsulta: sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
+        textoConsulta: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
         vehiculo,
         itemsInventario,
       });
@@ -4401,7 +4511,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
               .normalize('NFD')
               .replace(/[\u0300-\u036f]/g, '');
             const nomPiezaSinVeh = nomNorm.split(/\s+PARA\s+/)[0].trim();
-            if (!cumpleReglasEstrictasAgente2(nomPiezaSinVeh)) return false;
+            if (!cumpleReglasEstrictasAgente2(nomPiezaSinVeh, item.skuPublicoFrp)) return false;
             if (piezasClaveEnSub.length > 0) {
               return piezasClaveEnSub.some((pieza) =>
                 obtenerVariantesTokenPieza(pieza).some((variante) => nomPiezaSinVeh.includes(variante))
@@ -4412,19 +4522,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
           .slice(0, limiteOpciones)
           .map((item) => ({
             item,
-            scoreRepuesto: 15,
-            scoreVehiculo: 10,
-            scoreTotal: 25,
+            scoreRepuesto: 20,
+            scoreVehiculo: 15,
+            scoreTotal: 35,
           }));
-        if (esSoloMarcaSinModelo) {
-          // Si Luna devolvió las opciones desglosadas por modelo de esa marca, priorizar la lista curada de Luna
-          candidatosSub.splice(0, candidatosSub.length, ...nuevosDesdeLuna);
-        } else {
+        if (nuevosDesdeLuna.length > 0) {
+          // Conservar primero cualquier candidato de Stock Propio Olivares 224 o Proveedor ERP Local (no-Soluparts),
+          // y para Soluparts priorizar la selección semántica de Luna.
+          const candidatosNoSoluparts = candidatosSub.filter((c) => c.item.nodoAilooId !== 'soluparts');
+          const combinadosHibridos = [...candidatosNoSoluparts];
           for (const cLuna of nuevosDesdeLuna) {
-            if (!candidatosSub.some((c) => c.item.id === cLuna.item.id)) {
-              candidatosSub.push(cLuna);
+            if (!combinadosHibridos.some((c) => c.item.id === cLuna.item.id)) {
+              combinadosHibridos.push(cLuna);
             }
           }
+          for (const cLocal of candidatosSub) {
+            if (
+              combinadosHibridos.length < limiteOpciones &&
+              !combinadosHibridos.some((c) => c.item.id === cLocal.item.id)
+            ) {
+              combinadosHibridos.push(cLocal);
+            }
+          }
+          candidatosSub.splice(0, candidatosSub.length, ...combinadosHibridos.slice(0, limiteOpciones));
         }
       }
     }

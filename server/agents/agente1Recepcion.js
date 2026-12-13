@@ -360,8 +360,9 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     );
   }
 
-  // 4.B ¿El cliente responde "No ninguna", "Ninguna duda", "Todo claro", "Gracias", "Ok" a nuestra pregunta "¿Tienes alguna duda sobre el repuesto?"?
+  // 4.B ¿El cliente responde "No ninguna", "Ninguna duda", "Todo claro", "Gracias", "Ok" o un emoji de confirmación (👍) a nuestra pregunta "¿Tienes alguna duda sobre el repuesto?"?
   if (
+    /^[👍👌✅🙌🤝🙏👏💪]+$/u.test(String(textoCliente || '').trim()) ||
     /^(?:no\s*,?\s*ninguna(?:\s+duda|\s+consulta)?|ninguna(?:\s+duda|\s+consulta)?|todo\s+claro|esta\s+claro|no\s*,?\s*todo\s+bien|no\s*,?\s*gracias|nada\s+mas|gracias|muchas\s+gracias|mil\s+gracias|ok\s+gracias|ya\s+gracias|vale\s+gracias|ok|oka|okey|vale|bueno|perfecto)\b[!.?]*$/i.test(
       limpio.trim()
     )

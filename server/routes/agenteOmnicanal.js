@@ -4626,6 +4626,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
             (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
               ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
               : Number(item.stock || 0),
+          stockSantiago:
+            item.nodoAilooId === 'soluparts' &&
+            (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+              ? Math.max(0, Number(item.stockSantiago || 0))
+              : Math.max(0, Number(item.stockSantiago ?? item.stock ?? 0)),
+          stockRancagua:
+            item.nodoAilooId === 'soluparts' &&
+            (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+              ? Math.max(0, Number(item.stockRancagua || 0))
+              : Math.max(0, Number(item.stockRancagua || 0)),
+          ubicacion: String(item.ubicacion || item.ubicacionBodega || '').trim(),
           cantidad: 1,
           precioCostoProveedor: costo,
           margenPct,

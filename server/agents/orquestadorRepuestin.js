@@ -67,13 +67,23 @@ export function redactarCotizacionOrquestada({
       incluirAplicacionMarca: esOpcionesPorModeloSinModeloEspecifico ? marcaVehiculo || true : false,
     });
     const stockReal = Math.max(1, Number(c.stock || 1));
+    const stockStgo =
+      c.stockSantiago !== undefined ? Math.max(0, Number(c.stockSantiago || 0)) : stockReal;
+    const stockRanc =
+      c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
     const txtUnidades =
       stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
+    const lineaStockZona =
+      stockStgo > 0 && stockRanc > 0
+        ? `  📦 **Stock en Santiago y Rancagua (validado hace 15 min):** ${txtUnidades} (${stockStgo} en Santiago · ${stockRanc} en Rancagua)\n`
+        : stockStgo === 0 && stockRanc > 0
+        ? `  📦 **Stock en Rancagua (validado hace 15 min):** ${txtUnidades} (disponible para retiro en Rancagua o despacho a Santiago y regiones)\n`
+        : `  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n`;
     return (
       `• **${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
         c.precioVentaConIva || 0
       ).toLocaleString('es-CL')} IVA inc.**\n` +
-      `  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n` +
+      lineaStockZona +
       `  👉 Comprar en tienda: ${c.urlProductoWoo}`
     );
   });
@@ -133,11 +143,22 @@ export function redactarCotizacionOrquestada({
     ? `\n_(Nota: No tenemos esa empaquetadura suelta por separado, pero sí tenemos disponible el **Kit de Empaquetadura de motor completo** que la incluye)_`
     : '';
 
+  const hayStgoGlobal = itemsMostrar.some(
+    (c) => (c.stockSantiago !== undefined ? Number(c.stockSantiago || 0) : Number(c.stock || 1)) > 0
+  );
+  const hayRancGlobal = itemsMostrar.some((c) => Number(c.stockRancagua || 0) > 0);
+  const etiquetaZonaGlobal =
+    hayStgoGlobal && hayRancGlobal
+      ? 'en Santiago y Rancagua'
+      : !hayStgoGlobal && hayRancGlobal
+      ? 'en Rancagua (con despacho a Santiago y regiones)'
+      : 'en Santiago';
+
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : esOpcionesPorModeloSinModeloEspecifico
-    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos disponibles en Santiago las siguientes opciones según el modelo:${notaKitCompleta}`
-    : `¡Lo encontré! 🚗 Sí tenemos disponible en Santiago compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
+    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos disponibles ${etiquetaZonaGlobal} las siguientes opciones según el modelo:${notaKitCompleta}`
+    : `¡Lo encontré! 🚗 Sí tenemos disponible ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
   const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
     ? `¿Para qué **modelo exacto y año** de **${marcaVehiculo || etiquetaVehiculo}** (o **patente**) la necesitas? Si ya identificaste tu modelo en la lista, puedes comprarla directo en su link para reservar tu unidad.`

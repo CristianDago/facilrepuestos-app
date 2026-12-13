@@ -27,6 +27,99 @@ interface RespuestaListadoSesiones {
 type FiltroBandeja = 'todas' | 'con_carro' | 'busqueda_wsp';
 
 /**
+ * Obtiene el timestamp numérico real del último mensaje de la conversación (o updatedAt/createdAt como respaldo)
+ * para ordenar siempre de la conversación más reciente a la más antigua.
+ */
+function obtenerTimestampUltimaActividad(ses?: SesionAgenteOmnicanal | null): number {
+  if (!ses) return 0;
+  const msgs = Array.isArray(ses.mensajes) ? ses.mensajes : [];
+  const ultMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+  const iso = ultMsg?.creadoEn || ses.updatedAt || ses.createdAt || '';
+  return Date.parse(iso) || 0;
+}
+
+/**
+ * Formatea cualquier fecha ISO en Fecha y Hora oficial de Chile (`America/Santiago`),
+ * indicando explícitamente si fue "Hoy", "Ayer" o la fecha `dd/mm/yyyy` + hora `HH:mm hrs` + tiempo relativo.
+ */
+function formatearFechaHoraChile(isoStr?: string | null): {
+  corto: string;
+  completo: string;
+  relativo: string;
+} {
+  if (!isoStr) {
+    return { corto: 'Sin fecha', completo: 'Sin fecha registrada', relativo: '' };
+  }
+  const fecha = new Date(isoStr);
+  if (Number.isNaN(fecha.getTime())) {
+    return { corto: 'Sin fecha', completo: 'Sin fecha registrada', relativo: '' };
+  }
+
+  const fmtPartes = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  const extraerMapa = (d: Date) => {
+    const m: Record<string, string> = {};
+    for (const p of fmtPartes.formatToParts(d)) {
+      if (p.type !== 'literal') m[p.type] = p.value;
+    }
+    return m;
+  };
+
+  const ahora = new Date();
+  const ayer = new Date(ahora.getTime() - 24 * 60 * 60 * 1000);
+  const mFecha = extraerMapa(fecha);
+  const mHoy = extraerMapa(ahora);
+  const mAyer = extraerMapa(ayer);
+
+  const dmyFecha = `${mFecha.day}/${mFecha.month}/${mFecha.year}`;
+  const dmyHoy = `${mHoy.day}/${mHoy.month}/${mHoy.year}`;
+  const dmyAyer = `${mAyer.day}/${mAyer.month}/${mAyer.year}`;
+  const dmCorto = `${mFecha.day}/${mFecha.month}`;
+  const hora24 = `${String(Number(mFecha.hour || 0) % 24).padStart(2, '0')}:${mFecha.minute || '00'}`;
+
+  const diffMin = Math.max(0, Math.round((ahora.getTime() - fecha.getTime()) / 60000));
+  let relativo = '';
+  if (diffMin < 1) relativo = 'ahora mismo';
+  else if (diffMin < 60) relativo = `hace ${diffMin} min`;
+  else if (diffMin < 24 * 60) {
+    const h = Math.floor(diffMin / 60);
+    const mRest = diffMin % 60;
+    relativo = mRest > 0 ? `hace ${h}h ${mRest}m` : `hace ${h}h`;
+  } else {
+    const dias = Math.floor(diffMin / (24 * 60));
+    relativo = dias === 1 ? 'hace 1 día' : `hace ${dias} días`;
+  }
+
+  if (dmyFecha === dmyHoy) {
+    return {
+      corto: `Hoy ${dmCorto} · ${hora24} hrs`,
+      completo: `Hoy ${dmyFecha} · ${hora24} hrs (Chile)`,
+      relativo,
+    };
+  }
+  if (dmyFecha === dmyAyer) {
+    return {
+      corto: `Ayer ${dmCorto} · ${hora24} hrs`,
+      completo: `Ayer ${dmyFecha} · ${hora24} hrs (Chile)`,
+      relativo,
+    };
+  }
+  return {
+    corto: `${dmyFecha} · ${hora24} hrs`,
+    completo: `${dmyFecha} · ${hora24} hrs (Chile)`,
+    relativo,
+  };
+}
+
+/**
  * Calcula en el frontend la promesa de retiro y despacho para mostrarla en la ficha
  * comercial de la conversación activa según las reglas oficiales de FácilRepuestos.
  */
@@ -557,33 +650,35 @@ export default function AgenteOmnicanal() {
     }
   };
 
-  // Filtrado de sesiones en la columna izquierda (solo WhatsApp y < 24h)
+  // Filtrado y orden cronológico estricto de sesiones en la columna izquierda (la última conversación SIEMPRE arriba)
   const sesionesFiltradas = useMemo(() => {
     const q = busquedaCliente.trim().toLowerCase();
-    return sesiones.filter((s) => {
-      const tieneCarro = (s.carritoCotizado?.length || 0) > 0;
-      const tieneBusqueda = (s.solicitudesWspAbiertas?.length || 0) > 0;
+    return [...sesiones]
+      .filter((s) => {
+        const tieneCarro = (s.carritoCotizado?.length || 0) > 0;
+        const tieneBusqueda = (s.solicitudesWspAbiertas?.length || 0) > 0;
 
-      if (filtroBandeja === 'con_carro' && !tieneCarro) return false;
-      if (filtroBandeja === 'busqueda_wsp' && !tieneBusqueda) return false;
+        if (filtroBandeja === 'con_carro' && !tieneCarro) return false;
+        if (filtroBandeja === 'busqueda_wsp' && !tieneBusqueda) return false;
 
-      if (!q) return true;
-      const nombre = (s.clienteNombre || '').toLowerCase();
-      const tel = (s.clienteTelefono || '').toLowerCase();
-      const pat = (s.vehiculoContexto?.patente || '').toLowerCase();
-      const veh = `${s.vehiculoContexto?.marca || ''} ${s.vehiculoContexto?.modelo || ''}`.toLowerCase();
-      const skus = (s.carritoCotizado || [])
-        .map((c) => `${c.skuPublicoFrp} ${c.nombre}`)
-        .join(' ')
-        .toLowerCase();
-      return (
-        nombre.includes(q) ||
-        tel.includes(q) ||
-        pat.includes(q) ||
-        veh.includes(q) ||
-        skus.includes(q)
-      );
-    });
+        if (!q) return true;
+        const nombre = (s.clienteNombre || '').toLowerCase();
+        const tel = (s.clienteTelefono || '').toLowerCase();
+        const pat = (s.vehiculoContexto?.patente || '').toLowerCase();
+        const veh = `${s.vehiculoContexto?.marca || ''} ${s.vehiculoContexto?.modelo || ''}`.toLowerCase();
+        const skus = (s.carritoCotizado || [])
+          .map((c) => `${c.skuPublicoFrp} ${c.nombre}`)
+          .join(' ')
+          .toLowerCase();
+        return (
+          nombre.includes(q) ||
+          tel.includes(q) ||
+          pat.includes(q) ||
+          veh.includes(q) ||
+          skus.includes(q)
+        );
+      })
+      .sort((a, b) => obtenerTimestampUltimaActividad(b) - obtenerTimestampUltimaActividad(a));
   }, [sesiones, busquedaCliente, filtroBandeja]);
 
   const sesionActiva = useMemo(
@@ -652,9 +747,7 @@ export default function AgenteOmnicanal() {
     }> = [];
 
     for (const m of sesionActiva.mensajes || []) {
-      const hora = m.creadoEn
-        ? new Date(m.creadoEn).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
-        : '';
+      const hora = m.creadoEn ? formatearFechaHoraChile(m.creadoEn).corto : '';
       if (m.fotoUrl) {
         lista.push({
           id: `cli-foto-${m.id}`,
@@ -1873,7 +1966,7 @@ export default function AgenteOmnicanal() {
             </div>
 
             <div className={styles.sessionListScroll}>
-              {sesionesFiltradas.map((ses) => {
+              {sesionesFiltradas.map((ses, idx) => {
                 const activa = sesionActiva?.id === ses.id;
                 const cantCarro = ses.carritoCotizado?.length || 0;
                 const montoCarro = (ses.carritoCotizado || []).reduce(
@@ -1885,6 +1978,8 @@ export default function AgenteOmnicanal() {
                   ses.mensajes && ses.mensajes.length > 0
                     ? ses.mensajes[ses.mensajes.length - 1]
                     : null;
+                const isoUltima = ultimoMsg?.creadoEn || ses.updatedAt || ses.createdAt || '';
+                const fechaChileSes = formatearFechaHoraChile(isoUltima);
 
                 return (
                   <div
@@ -1893,7 +1988,26 @@ export default function AgenteOmnicanal() {
                     onClick={() => setSesionActivaId(ses.id)}
                   >
                     <div className={styles.sessionTop}>
-                      <span className={styles.sessionName}>{ses.clienteNombre}</span>
+                      <span className={styles.sessionName}>
+                        {idx === 0 && (
+                          <span
+                            style={{
+                              background: '#16a34a',
+                              color: '#ffffff',
+                              fontSize: '0.62rem',
+                              fontWeight: 800,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              marginRight: 5,
+                              verticalAlign: 'middle',
+                            }}
+                            title="Conversación más reciente"
+                          >
+                            ÚLTIMA
+                          </span>
+                        )}
+                        {ses.clienteNombre}
+                      </span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span className={styles.canalBadgeWsp}>📲 WSP</span>
                         <button
@@ -1908,18 +2022,38 @@ export default function AgenteOmnicanal() {
                     </div>
 
                     {ses.clienteTelefono && (
-                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginBottom: 3 }}>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginBottom: 2 }}>
                         {ses.clienteTelefono}
-                        {ultimoMsg?.creadoEn && (
-                          <span style={{ float: 'right' }}>
-                            {new Date(ultimoMsg.creadoEn).toLocaleTimeString('es-CL', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        )}
                       </div>
                     )}
+
+                    <div
+                      style={{
+                        fontSize: '0.7rem',
+                        color: idx === 0 ? '#15803d' : '#475569',
+                        fontWeight: 700,
+                        marginBottom: 4,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>🕒 {fechaChileSes.corto}</span>
+                      {fechaChileSes.relativo && (
+                        <span
+                          style={{
+                            fontSize: '0.66rem',
+                            color: idx === 0 ? '#166534' : '#64748b',
+                            background: idx === 0 ? '#dcfce7' : '#f1f5f9',
+                            padding: '1px 6px',
+                            borderRadius: 999,
+                          }}
+                        >
+                          {fechaChileSes.relativo}
+                        </span>
+                      )}
+                    </div>
 
                     {ses.vehiculoContexto ? (
                       <div className={styles.sessionVehicle}>
@@ -2030,6 +2164,20 @@ export default function AgenteOmnicanal() {
                         {sesionActiva.vehiculoContexto?.motor
                           ? ` · ⚙️ Motor ${sesionActiva.vehiculoContexto.motor}`
                           : ''}
+                        {(() => {
+                          const ultM =
+                            sesionActiva.mensajes && sesionActiva.mensajes.length > 0
+                              ? sesionActiva.mensajes[sesionActiva.mensajes.length - 1]
+                              : null;
+                          const infoF = formatearFechaHoraChile(
+                            ultM?.creadoEn || sesionActiva.updatedAt || sesionActiva.createdAt
+                          );
+                          return infoF.completo
+                            ? ` · 🕒 Último msg: ${infoF.completo}${
+                                infoF.relativo ? ` (${infoF.relativo})` : ''
+                              }`
+                            : '';
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -2223,11 +2371,8 @@ export default function AgenteOmnicanal() {
                               </>
                             )}
                           </span>
-                          <span>
-                            {new Date(msg.creadoEn).toLocaleTimeString('es-CL', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          <span title={formatearFechaHoraChile(msg.creadoEn).completo}>
+                            🕒 {formatearFechaHoraChile(msg.creadoEn).completo}
                           </span>
                         </div>
 
@@ -2243,13 +2388,7 @@ export default function AgenteOmnicanal() {
                                   titulo: !esTextoPlaceholderFoto
                                     ? msg.texto
                                     : `Fotografía enviada por ${sesionActiva.clienteNombre}`,
-                                  subtitulo: `Enviada a las ${new Date(msg.creadoEn).toLocaleTimeString(
-                                    'es-CL',
-                                    {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    }
-                                  )}`,
+                                  subtitulo: `Enviada: ${formatearFechaHoraChile(msg.creadoEn).completo}`,
                                 })
                               }
                               style={{

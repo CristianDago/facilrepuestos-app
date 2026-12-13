@@ -5237,7 +5237,10 @@ router.get('/sesiones', async (req, res, next) => {
       }
 
       totalHistoricasWsp += 1;
-      const updatedMs = Date.parse(data.updatedAt || data.createdAt || '') || 0;
+      const msgs = Array.isArray(data.mensajes) ? data.mensajes : [];
+      const ultimoMsgCreadoEn = msgs.length > 0 ? msgs[msgs.length - 1]?.creadoEn : null;
+      const ultimaActividadIso = ultimoMsgCreadoEn || data.updatedAt || data.createdAt || '';
+      const updatedMs = Date.parse(ultimaActividadIso) || Date.parse(data.updatedAt || data.createdAt || '') || 0;
 
       // Si es anterior al corte de limpieza de históricos o tiene más de 24h o fue cerrada con ✕:
       // desaparece de la bandeja activa y queda únicamente como estadística
@@ -5259,13 +5262,13 @@ router.get('/sesiones', async (req, res, next) => {
       sesionesActivas.push({
         id,
         ...data,
+        ultimaActividadEn: ultimaActividadIso,
+        _tsOrden: updatedMs,
         canal: data.canal || 'whatsapp_meta_cloud',
       });
     }
 
-    sesionesActivas.sort((a, b) =>
-      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
-    );
+    sesionesActivas.sort((a, b) => (b._tsOrden || 0) - (a._tsOrden || 0));
 
     res.json({
       success: true,

@@ -21,19 +21,13 @@
  */
 
 import { google } from 'googleapis';
-import {
-  cotizarDespachoAnticipado,
-  calcularPromesaRetiroYDespacho,
-  NODOS_DESPACHO_DEFAULT,
-} from './logisticaTarifarioService.js';
-import { esItemStockPropioOlivares224 } from '../agents/agente2BuscadorErp.js';
 import { obtenerConfiguracionAgentesIA } from '../agents/configAgentesService.js';
 
 const GCP_PROJECT =
   process.env.GCP_PROJECT ||
   process.env.GOOGLE_CLOUD_PROJECT ||
   'gen-lang-client-0500452328';
-const GEMINI_MODEL = process.env.GEMINI_AGENT_MODEL || 'gemini-4.0-neon';
+const GEMINI_MODEL = process.env.GEMINI_AGENT_MODEL || 'gemini-2.5-flash';
 
 const googleAuth = new google.auth.GoogleAuth({
   scopes: ['https://www.googleapis.com/auth/cloud-platform'],
@@ -342,75 +336,6 @@ export function obtenerContextoHoraChile() {
     cierreHoy,
     lineaContextoSistema: `[Contexto del sistema: hoy es ${diaSemana} ${map.day}/${map.month}/${map.year} y son las ${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')} en Chile. ${estadoTienda}]`,
   };
-}
-
-/**
- * Validación de RUT chileno con Módulo 11 (portado de `flujo_compra.py` de Soluparts).
- */
-export function validarDvRutChileno(cuerpoStr, dvStr) {
-  const cuerpo = String(cuerpoStr || '').replace(/\D/g, '');
-  const dv = String(dvStr || '').trim().toUpperCase();
-  if (!cuerpo || cuerpo.length < 7 || cuerpo.length > 8 || !dv) return false;
-
-  let suma = 0;
-  let mult = 2;
-  for (let i = cuerpo.length - 1; i >= 0; i--) {
-    suma += parseInt(cuerpo[i], 10) * mult;
-    mult = mult < 7 ? mult + 1 : 2;
-  }
-  const resto = 11 - (suma % 11);
-  const calc = resto === 10 ? 'K' : resto === 11 ? '0' : String(resto);
-  return calc === dv;
-}
-
-/**
- * Extrae Nombre, RUT (con Módulo 11) y Email desde un mensaje libre del cliente (portado de `flujo_compra.py`).
- */
-export function extraerDatosClienteCompra(texto = '', faltan = ['nombre', 'rut', 'email']) {
-  const hallado = {};
-  const t = String(texto || '').trim();
-
-  // 1. RUT chileno (con puntos o sin puntos, con guion o espacio)
-  const reRut = /\b(\d{1,2}\.?\d{3}\.?\d{3})[\s-]*([\dkK])\b/;
-  const mRut = t.match(reRut);
-  let rutValidoDetectado = false;
-  let rutInvalidoDetectado = false;
-  if (mRut && faltan.includes('rut')) {
-    const cuerpo = mRut[1].replace(/\./g, '');
-    const dv = mRut[2].toUpperCase();
-    if (validarDvRutChileno(cuerpo, dv)) {
-      hallado.rut = `${cuerpo}-${dv}`;
-      rutValidoDetectado = true;
-    } else {
-      rutInvalidoDetectado = true;
-    }
-  }
-
-  // 2. Correo electrónico
-  const reEmail = /\b[\w.+-]+@[\w-]+\.[\w.-]+\b/;
-  const mEmail = t.match(reEmail);
-  if (mEmail && faltan.includes('email')) {
-    hallado.email = mEmail[0].toLowerCase();
-  }
-
-  // 3. Nombre completo (quitando el RUT y el email del texto)
-  if (faltan.includes('nombre')) {
-    const resto = t
-      .replace(reEmail, ' ')
-      .replace(reRut, ' ')
-      .replace(/\b(boleta|factura|rut|nombre|correo|email|mi|es|soy|datos)\b/gi, ' ')
-      .replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const palabras = resto.split(' ').filter((w) => w.length >= 2);
-    if (palabras.length >= 2 && palabras.length <= 5) {
-      hallado.nombre = palabras
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
-    }
-  }
-
-  return { hallado, rutValidoDetectado, rutInvalidoDetectado };
 }
 
 export function esMensajeCancelarPedido(texto = '') {
@@ -807,463 +732,104 @@ export function clasificarIntencionConversacional({
 }
 
 /**
- * Máquina de estados determinística para el flujo de compra después de escribir COMPRAR
- * (portado fielmente de `chat/flujo_compra.py` de Soluparts).
+ * Motor NLU con Gemini 2.5 Flash para el Agente 1 (Recepción e Intención Contextual):
+ * Lee la oración completa del cliente + el contexto de la conversación activa (vehículo en sesión,
+ * pieza activa y carrito cotizado) y extrae con precisión semántica:
+ * - intención real y qué agentes deben activarse (`agentesActivar`: ['agente2', 'agente3', ...])
+ * - repuestos pedidos (con sustantivo principal, lado, posición y palabras excluidas por negación)
+ * - vehículo mencionado o corregido
+ * - comuna o modalidad de entrega si la mencionó en el mismo turno
  */
-export async function conducirFlujoCompraDeterministico({
-  sesion,
+export async function entenderTurnoClienteConGeminiAgente1({
   textoCliente = '',
-  carritoActual = [],
-  esComandoComprar = false,
-  crearPedidoRealFn,
-  nodosDespachoActivos = NODOS_DESPACHO_DEFAULT,
+  sesion = {},
+  vehiculoActual = null,
 }) {
-  const texto = String(textoCliente || '').trim();
-  const upper = texto.toUpperCase();
-  let estado = sesion.flujoCompra || null;
+  const limpio = String(textoCliente || '').trim();
+  if (!limpio || limpio.length < 2) return null;
 
-  // Si no hay compra en curso y no escribió COMPRAR, no interceptar
-  if (!estado && !esComandoComprar) {
-    return { interceptado: false };
-  }
+  try {
+    const client = await googleAuth.getClient();
+    const tokenRes = await client.getAccessToken();
+    const accessToken = tokenRes?.token;
+    if (!accessToken) return null;
 
-  // Si escribió COMPRAR pero el carrito está vacío
-  if (esComandoComprar && carritoActual.length === 0) {
-    return {
-      interceptado: true,
-      flujoCompra: null,
-      respuestaTexto:
-        'Aún no tenemos un repuesto seleccionado en tu cotización. Cuéntame qué repuesto necesitas y la patente de tu vehículo (o marca, modelo y año) para cotizarte al tiro.',
-      accionTomada: 'flujo_compra_sin_items',
-    };
-  }
+    const cfgAgentes = await obtenerConfiguracionAgentesIA().catch(() => null);
+    const instAgente1 = cfgAgentes?.agentes?.agente1?.instrucciones || '';
 
-  const totalIva = carritoActual.reduce(
-    (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
-    0
-  );
-  const lineasResumen = carritoActual
-    .map(
-      (it) =>
-        `- ${it.cantidad || 1} x ${it.nombre} (\`${it.skuPublicoFrp}\`) — $${Number(
-          it.precioVentaConIva
-        ).toLocaleString('es-CL')} IVA inc.`
-    )
-    .join('\n');
-
-  const faltantesPendientes = [
-    ...(Array.isArray(sesion.solicitudesWspAbiertas) ? sesion.solicitudesWspAbiertas : []).map(
-      (w) => `${w.resumenRepuesto || 'Repuesto'} (\`#${w.codigoSolicitud}\`)`
-    ),
-    ...(Array.isArray(sesion.escalamientosAbiertos) ? sesion.escalamientosAbiertos : []).map(
-      (e) => `${e.resumenRepuesto || 'Repuesto'} (Ticket \`${e.ticketRef}\`)`
-    ),
-  ];
-  const notaFaltanteEnBusqueda =
-    faltantesPendientes.length > 0
-      ? `\n\n🔎 **Repuesto pendiente en búsqueda (${faltantesPendientes.join(', ')}):** No detenemos la venta de los productos disponibles. El repuesto que falta sigue en búsqueda activa en nuestra Mesa de Abastecimiento y te avisaremos por este mismo WhatsApp apenas sea encontrado.`
-      : '';
-  const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito: carritoActual });
-
-  // Inicio del flujo COMPRAR: arma de inmediato el carro consolidado en WooCommerce con todos los productos disponibles
-  if (esComandoComprar) {
-    const todosPermitenLaFlorida =
-      carritoActual.length > 0 && carritoActual.every((it) => esItemStockPropioOlivares224(it));
-    const todosPermitenRetiroSolupartsOPropio =
-      carritoActual.length > 0 &&
-      carritoActual.every(
-        (it) =>
-          esItemStockPropioOlivares224(it) ||
-          it.nodoAilooId === 'soluparts' ||
-          it.origen === 'soluparts_ailoo' ||
-          String(it.skuPublicoFrp || '').toUpperCase().startsWith('FRP-SOL-')
-      );
-    // Si tiene productos que no son ni stock propio ni Soluparts (ej. Mesa WSP o portal proveedor externo), va 100% con Despacho
-    const modalidadInicial = !todosPermitenRetiroSolupartsOPropio
-      ? 'despacho_domicilio'
-      : sesion.modalidadEntrega || null;
-    const comunaInicial = sesion.comunaCliente || null;
-
-    const linksTiendaProductos = carritoActual
-      .map((it) => {
-        const nomLimpio = String(it.nombre || '').split(/\s+para\s+/i)[0].trim() || it.nombre;
-        return `• **${nomLimpio}** (\`${it.skuPublicoFrp}\`) — **$${Number(it.precioVentaConIva || 0).toLocaleString('es-CL')} IVA inc.**\n  👉 Comprar en tienda: ${it.urlProductoWoo || 'https://facilrepuestos.cl/tienda/'}`;
-      })
+    const ultimosMensajes = (sesion.mensajes || [])
+      .slice(-6)
+      .map((m) => `${m.autor === 'cliente' ? 'CLIENTE' : 'REPUESTIN'}: ${String(m.texto || '').slice(0, 300)}`)
       .join('\n');
 
-    if (!modalidadInicial) {
-      const nuevoEstado = {
-        paso: 'ESPERA_MODALIDAD',
-        modalidad: null,
-        comuna: comunaInicial,
-        datosDespacho: null,
-        cotizacionDespacho: null,
-        documento: null,
-        datosCliente: {},
-        actualizadoEn: new Date().toISOString(),
-      };
-      const textoExplicacionRetiro = todosPermitenLaFlorida
-        ? `¿Prefieres **retiro inmediato en nuestra sucursal de La Florida** o **despacho a domicilio**?`
-        : `¿Lo prefieres con **retiro en nuestra sucursal de La Florida** (${
-            promesaSla.esLunesAViernes && promesaSla.antesDeLas1130
-              ? 'hoy desde las 15:30 hrs comprando antes de las 11:30'
-              : 'disponible desde las 15:30 hrs del siguiente día hábil'
-          }) o con **despacho a domicilio / región**?`;
-      return {
-        interceptado: true,
-        flujoCompra: nuevoEstado,
-        pedidoCreado: null,
-        respuestaTexto:
-          `🛒 Puedes comprar directamente en nuestra tienda web **facilrepuestos.cl** aquí:\n${linksTiendaProductos}` +
-          `${notaFaltanteEnBusqueda}\n\n` +
-          textoExplicacionRetiro,
-        accionTomada: 'flujo_compra_paso_modalidad',
-      };
-    }
+    const carritoResumen = (sesion.carritoCotizado || [])
+      .slice(-3)
+      .map((c) => `${c.skuPublicoFrp}: ${c.nombre} ($${c.precioVentaConIva})`)
+      .join(' | ');
 
-    const esDespacho = modalidadInicial === 'despacho_domicilio' || modalidadInicial === 'despacho_regiones';
-    const nuevoEstado = {
-      paso: esDespacho ? 'ESPERA_DIRECCION' : 'ESPERA_DOCUMENTO',
-      modalidad: esDespacho ? 'DESPACHO' : 'RETIRO',
-      comuna: comunaInicial || 'La Florida, Santiago (RM)',
-      datosDespacho: null,
-      cotizacionDespacho: esDespacho
-        ? null
-        : cotizarDespachoAnticipado({
-            direccionOComuna: 'La Florida',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Retiro en tienda',
-          }),
-      documento: null,
-      datosCliente: {},
-      actualizadoEn: new Date().toISOString(),
-    };
+    const vehResumen = vehiculoActual
+      ? `${vehiculoActual.marca || ''} ${vehiculoActual.modelo || ''} ${vehiculoActual.anio || ''} ${vehiculoActual.motor || ''} [${vehiculoActual.patente || ''}]`.trim()
+      : 'Sin vehículo aún';
 
-    if (esDespacho) {
-      return {
-        interceptado: true,
-        flujoCompra: nuevoEstado,
-        pedidoCreado: null,
-        respuestaTexto:
-          `¡Perfecto! 🛒 Aquí tienes el link directo de tu producto en nuestra tienda **facilrepuestos.cl**:\n${linksTiendaProductos}\n• **Subtotal repuestos:** **$${totalIva.toLocaleString('es-CL')} IVA inc.**` +
-          `${notaFaltanteEnBusqueda}\n\n` +
-          `🚚 Este pedido va con **Despacho a domicilio**. Mándame tu **comuna o dirección de entrega** para darte el valor exacto del despacho según nuestra tabla de Santiago y Regiones.`,
-        accionTomada: 'flujo_compra_paso_direccion',
-      };
-    }
+    const prompt = `Eres el Agente 1 (Recepción e Intención NLU) de Repuestín (facilrepuestos.cl).
+${instAgente1 ? `Instrucciones de tu rol:\n${instAgente1}\n` : ''}
+Analiza la oración COMPLETA del cliente en el contexto de la conversación y devuelve SOLO un JSON válido:
+{
+  "intencion": "BUSQUEDA_CATALOGO" | "PREGUNTA_SOBRE_PRODUCTO_COTIZADO" | "CONSULTA_RETIRO_DESPACHO" | "CONSULTA_SUCURSAL" | "CONSULTA_HORARIO" | "CONSULTA_GARANTIAS" | "ESTADO_PEDIDO" | "ATENCION_HUMANA" | "CANCELAR_PEDIDO" | "SALUDO_O_CONVERSACION_INICIAL",
+  "agentesActivar": ["agente1", "agente2", "agente3", "agente4", "agente5", "agente6"],
+  "repuestoBuscado": {
+    "tieneRepuesto": boolean,
+    "resumenLimpio": "ej. MOLDURA MARCO NEBLINERO DELANTERO DERECHO" | "",
+    "piezaPrincipal": "sustantivo cabeza en mayúsculas sin tildes, ej. AXIAL, ALTERNADOR, NEBLINERO, MARCO, PIOLA, PARACHOQUE" | "",
+    "lado": "IZQUIERDO" | "DERECHO" | "AMBOS" | "",
+    "posicion": "DELANTERO" | "TRASERO" | "",
+    "palabrasExcluidas": ["palabras que el cliente dijo que NO quiere, ej. PARACHOQUE, METALES"]
+  },
+  "comunaDetectada": "nombre de comuna o ciudad de Chile si el cliente la mencionó en el mensaje, o null"
+}
 
-    return {
-      interceptado: true,
-      flujoCompra: nuevoEstado,
-      pedidoCreado: null,
-      respuestaTexto:
-        `¡Perfecto! 🛒 Aquí tienes el link de tu producto en **facilrepuestos.cl** (también puedes pagarlo al retirar en **Enrique Olivares 224, La Florida**):\n${linksTiendaProductos}\n• **Total repuestos:** **$${totalIva.toLocaleString('es-CL')} IVA inc.**` +
-        `${notaFaltanteEnBusqueda}\n\n` +
-        `¿Necesitas **boleta** o **factura**?`,
-      accionTomada: 'flujo_compra_paso_documento',
-    };
-  }
+CONTEXTO DE LA SESIÓN:
+- Vehículo activo: ${vehResumen}
+- Productos cotizados hoy en pantalla: ${carritoResumen || 'Ninguno'}
+- Historial reciente:
+${ultimosMensajes || 'Sin mensajes previos'}
 
-  // Si había compra en curso y el cliente escribe "Cancelar"
-  if (esMensajeCancelarPedido(texto)) {
-    return {
-      interceptado: true,
-      flujoCompra: null,
-      respuestaTexto:
-        'Listo, dejé cancelado el proceso de compra. Si quieres buscar otro repuesto o retomar más adelante, escríbeme por aquí.',
-      accionTomada: 'flujo_compra_cancelado',
-    };
-  }
+MENSAJE ACTUAL DEL CLIENTE:
+"${limpio}"`;
 
-  // Si el cliente hace una pregunta con "?" o pide otro repuesto en medio de la compra -> Pausar compra (igual que `web.py` en Soluparts)
-  if (texto.includes('?') || (contieneRepuestoRealOCodigo(texto, texto.split(/\s+/)) && estado.paso !== 'ESPERA_DIRECCION')) {
-    return {
-      interceptado: false,
-      compraPausada: true,
-      flujoCompra: null,
-    };
-  }
-
-  // Permitir cambiar entre Retiro y Despacho en cualquier paso (mejora del 25 oct en `flujo_compra.py`)
-  if (estado.paso !== 'ESPERA_MODALIDAD' && estado.paso !== 'ESPERA_DIRECCION') {
-    if (/\b(MEJOR\s+(?:QUIERO\s+)?DESPACHO|CAMBIAR\s+A\s+DESPACHO|PREFIERO\s+DESPACHO|CON\s+ENVIO)\b/i.test(texto)) {
-      estado = {
-        ...estado,
-        modalidad: 'DESPACHO',
-        cotizacionDespacho: null,
-        paso: 'ESPERA_DIRECCION',
-      };
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          'Perfecto, lo cambiamos a **Despacho a domicilio**. Mándame la **dirección completa** (calle, número y comuna/ciudad) para calcularte el valor exacto del envío.',
-        accionTomada: 'flujo_compra_cambio_entrega',
-      };
-    }
-    if (/\b(MEJOR\s+(?:QUIERO\s+)?RETIRO|CAMBIAR\s+A\s+RETIRO|PREFIERO\s+RETIRAR|VOY\s+A\s+BUSCARLO)\b/i.test(texto)) {
-      estado = {
-        ...estado,
-        modalidad: 'RETIRO',
-        cotizacionDespacho: cotizarDespachoAnticipado({
-          direccionOComuna: 'La Florida',
-          itemsCarrito: carritoActual,
-          nodosActivos: nodosDespachoActivos,
-          modalidad: 'Retiro en tienda',
-        }),
-        paso: estado.documento ? 'ESPERA_DATOS' : 'ESPERA_DOCUMENTO',
-      };
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          'Perfecto, lo cambiamos a **Retiro sin costo en sucursal** (**Enrique Olivares 224, La Florida**). ' +
-          (estado.documento
-            ? 'Mándame tu **nombre completo, RUT y correo** para generar el pedido.'
-            : '¿Necesitas **boleta** o **factura**?'),
-        accionTomada: 'flujo_compra_cambio_entrega',
-      };
-    }
-  }
-
-  // PASO 1: ESPERA_MODALIDAD
-  if (estado.paso === 'ESPERA_MODALIDAD') {
-    const pideDespacho = /\b(DESPACHO|ENV[IÍ]O|DOMICILIO|COURIER|STARKEN|CHILEXPRESS|ENVIAR)\b/i.test(texto);
-    const pideRetiro = /\b(RETIRO|RETIRAR|SUCURSAL|TIENDA|FLORIDA|OLIVARES|BUSCAR)\b/i.test(texto);
-
-    if (!pideDespacho && !pideRetiro) {
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          'Cuéntame si prefieres **Retiro sin costo en sucursal** (Enrique Olivares 224, La Florida) o **Despacho a domicilio** (con valor calculado según tu comuna o región).',
-        accionTomada: 'flujo_compra_paso_modalidad',
-      };
-    }
-
-    if (pideDespacho) {
-      estado = { ...estado, modalidad: 'DESPACHO', paso: 'ESPERA_DIRECCION' };
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          'Perfecto, lo anotamos con **Despacho a domicilio**. Mándame tu **dirección de entrega** (calle, número y comuna o ciudad) para calcularte al tiro el valor del despacho desde **Enrique Olivares 224, La Florida**.',
-        accionTomada: 'flujo_compra_paso_direccion',
-      };
-    }
-
-    estado = {
-      ...estado,
-      modalidad: 'RETIRO',
-      cotizacionDespacho: cotizarDespachoAnticipado({
-        direccionOComuna: 'La Florida',
-        itemsCarrito: carritoActual,
-        nodosActivos: nodosDespachoActivos,
-        modalidad: 'Retiro en tienda',
-      }),
-      paso: 'ESPERA_DOCUMENTO',
-    };
-    return {
-      interceptado: true,
-      flujoCompra: estado,
-      respuestaTexto:
-        `Perfecto, queda con **Retiro sin costo en sucursal** (**Enrique Olivares 224, La Florida**).\n⏱️ **Disponibilidad de retiro:** ${promesaSla.promesaRetiroDetallada}\n\n¿Necesitas **boleta** o **factura**?`,
-      accionTomada: 'flujo_compra_paso_documento',
-    };
-  }
-
-  // PASO 2: ESPERA_DIRECCION (cuando eligió despacho -> calcula tarifa anticipada según comuna/región y talla de la pieza)
-  if (estado.paso === 'ESPERA_DIRECCION') {
-    if (texto.length < 5) {
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto: 'Por favor indícame la calle, número y comuna (o ciudad) para cotizar tu despacho.',
-        accionTomada: 'flujo_compra_paso_direccion',
-      };
-    }
-
-    const cotizacionDespacho = cotizarDespachoAnticipado({
-      direccionOComuna: texto,
-      itemsCarrito: carritoActual,
-      nodosActivos: nodosDespachoActivos,
-      modalidad: 'Despacho a domicilio',
-    });
-
-    const costoEnvio = Number(cotizacionDespacho.costoDespachoConIva || 0);
-    const totalConDespacho = totalIva + costoEnvio;
-
-    estado = {
-      ...estado,
-      datosDespacho: texto,
-      comuna: cotizacionDespacho.comunaDetectada || texto,
-      cotizacionDespacho,
-      paso: 'ESPERA_DOCUMENTO',
-    };
-
-    return {
-      interceptado: true,
-      flujoCompra: estado,
-      respuestaTexto:
-        `🚚 **Despacho a ${cotizacionDespacho.comunaDetectada || texto}:** **$${costoEnvio.toLocaleString('es-CL')} IVA inc.** (${cotizacionDespacho.tiempoEstimado || '24 a 48 hrs'}).\n` +
-        `• **Subtotal repuestos:** $${totalIva.toLocaleString('es-CL')} IVA inc.\n` +
-        `• **Total final con envío:** **$${totalConDespacho.toLocaleString('es-CL')} IVA inc.**\n\n` +
-        `¿Necesitas **boleta** o **factura** para dejar creada tu orden?`,
-      accionTomada: 'flujo_compra_paso_documento',
-    };
-  }
-
-
-  // PASO 3: ESPERA_DOCUMENTO
-  if (estado.paso === 'ESPERA_DOCUMENTO') {
-    const esFactura = /\bFACTURA\b/i.test(upper);
-    const esBoleta = /\bBOLETA\b/i.test(upper);
-    if (!esFactura && !esBoleta) {
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto: 'Por favor dime si prefieres **boleta** o **factura** para tu compra.',
-        accionTomada: 'flujo_compra_paso_documento',
-      };
-    }
-
-    const docTipo = esFactura ? 'FACTURA' : 'BOLETA';
-    // Ver si en el mismo mensaje ya mandó nombre, RUT o correo
-    const { hallado } = extraerDatosClienteCompra(texto, ['nombre', 'rut', 'email']);
-    const datosCliente = { ...(estado.datosCliente || {}), ...hallado };
-    const faltan = ['nombre', 'rut', 'email'].filter((k) => !datosCliente[k]);
-
-    estado = {
-      ...estado,
-      documento: docTipo,
-      datosCliente,
-      paso: 'ESPERA_DATOS',
-    };
-
-    if (faltan.length > 0) {
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          `Perfecto, vamos con **${docTipo.toLowerCase()}**. Mándame en un solo mensaje:\n` +
-          `- Tu **nombre completo**${docTipo === 'FACTURA' ? ' (o razón social)' : ''}\n` +
-          `- Tu **RUT**${docTipo === 'FACTURA' ? ' de facturación' : ''}\n` +
-          `- Tu **correo electrónico**`,
-        accionTomada: 'flujo_compra_paso_datos',
-      };
-    }
-  }
-
-  // PASO 4: ESPERA_DATOS (Nombre + RUT Módulo 11 + Email)
-  if (estado.paso === 'ESPERA_DATOS') {
-    const actuales = { ...(estado.datosCliente || {}) };
-    const faltantesAntes = ['nombre', 'rut', 'email'].filter((k) => !actuales[k]);
-    const { hallado, rutInvalidoDetectado } = extraerDatosClienteCompra(texto, faltantesAntes);
-    const combinados = { ...actuales, ...hallado };
-    const faltanAhora = ['nombre', 'rut', 'email'].filter((k) => !combinados[k]);
-
-    estado = {
-      ...estado,
-      datosCliente: combinados,
-    };
-
-    if (rutInvalidoDetectado && !combinados.rut) {
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto:
-          'El RUT que escribiste no parece válido (revisa el dígito verificador después del guion). ¿Me lo confirmas por favor?',
-        accionTomada: 'flujo_compra_rut_invalido',
-      };
-    }
-
-    if (faltanAhora.length > 0) {
-      const etiquetas = {
-        nombre: 'tu **nombre completo**',
-        rut: 'tu **RUT** (ej: 12.345.678-9)',
-        email: 'tu **correo electrónico**',
-      };
-      const listaFaltan = faltanAhora.map((f) => etiquetas[f]);
-      const textoFalta =
-        listaFaltan.length === 1
-          ? `Me falta ${listaFaltan[0]}.`
-          : `Me falta ${listaFaltan.slice(0, -1).join(', ')} y ${listaFaltan[listaFaltan.length - 1]}.`;
-      return {
-        interceptado: true,
-        flujoCompra: estado,
-        respuestaTexto: `${textoFalta} Mándamelo por aquí para generar tu pedido.`,
-        accionTomada: 'flujo_compra_paso_datos',
-      };
-    }
-
-    // ¡Tenemos todos los datos! Crear el pedido real `FRP-PED-*` con despacho pre-pagado si corresponde
-    const modalidadFinal = estado.modalidad === 'DESPACHO' ? 'despacho_domicilio' : 'retiro_bodega';
-    const comunaFinal = estado.datosDespacho || estado.comuna || 'La Florida, Santiago (RM)';
-    const cotizacionDespachoFinal =
-      estado.cotizacionDespacho ||
-      cotizarDespachoAnticipado({
-        direccionOComuna: comunaFinal,
-        itemsCarrito: carritoActual,
-        nodosActivos: nodosDespachoActivos,
-        modalidad: modalidadFinal === 'retiro_bodega' ? 'Retiro en tienda' : 'Despacho a domicilio',
-      });
-
-    const pedidoCreado = await crearPedidoRealFn({
-      sesion: {
-        ...sesion,
-        clienteNombre: combinados.nombre,
-        carritoCotizado: carritoActual,
+    const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/gemini-2.5-flash:generateContent`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
       },
-      modalidadEntrega: modalidadFinal,
-      comunaEntrega: comunaFinal,
-      documentoTributario: estado.documento || 'BOLETA',
-      datosCliente: combinados,
-      cotizacionDespacho: cotizacionDespachoFinal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.0,
+          maxOutputTokens: 350,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+      signal: controller.signal,
     });
-
-    const costoEnvioFinal = Number(cotizacionDespachoFinal?.costoDespachoConIva || 0);
-    const entregaTxt =
-      modalidadFinal === 'retiro_bodega'
-        ? `Retiro sin costo en Sucursal FácilRepuestos (${cotizacionDespachoFinal?.nodoOrigen?.direccion || 'Enrique Olivares 224, La Florida, Santiago'})`
-        : `${cotizacionDespachoFinal?.tituloTarifa || 'Despacho Pre-Pagado'} hacia ${comunaFinal} (Salida: ${cotizacionDespachoFinal?.nodoOrigen?.direccion || 'Enrique Olivares 224, La Florida'}) — $${costoEnvioFinal.toLocaleString('es-CL')} IVA inc.`;
-
-    const linkCarroWoo =
-      pedidoCreado?.urlPagoCheckoutWoo ||
-      pedidoCreado?.urlCarroWooCommerce ||
-      carritoActual.find((it) => it.urlAgregarAlCarroWoo)?.urlAgregarAlCarroWoo ||
-      'https://facilrepuestos.cl/finalizar-compra/';
-
-    const respuestaFinal =
-      `¡Listo ${combinados.nombre.split(' ')[0]}! Tu pedido **\`${pedidoCreado.codigoPedido}\`**${
-        pedidoCreado?.wooOrderId ? ` (Orden Web **#${pedidoCreado.wooOrderId}**)` : ''
-      } quedó creado con todos tus repuestos disponibles:\n\n` +
-      `${lineasResumen}\n` +
-      `- **Subtotal repuestos:** $${totalIva.toLocaleString('es-CL')} IVA inc.\n` +
-      (costoEnvioFinal > 0
-        ? `- **Despacho pre-pagado:** $${costoEnvioFinal.toLocaleString('es-CL')} IVA inc. (${cotizacionDespachoFinal?.tiempoEstimado || '24 a 48 hrs'})\n`
-        : `- **Despacho / Retiro:** $0 (Retiro en taller Enrique Olivares 224, La Florida)\n`) +
-      `- **Documento:** ${estado.documento || 'BOLETA'} (RUT \`${combinados.rut}\`)\n` +
-      `- **Entrega:** ${entregaTxt}\n` +
-      `- **Total final a pagar:** **$${Number(pedidoCreado.totalConIva).toLocaleString('es-CL')} IVA inc.**\n\n` +
-      `🛒 **Paga seguro tu Carro Consolidado en facilrepuestos.cl (Webpay / MercadoPago / Toku / Transferencia):**\n` +
-      `👉 ${linkCarroWoo}` +
-      `${notaFaltanteEnBusqueda}\n\n` +
-      `Recuerda que el stock queda reservado al confirmar tu pago en el carro o enviándonos el comprobante por aquí.`;
-
-
-    return {
-      interceptado: true,
-      flujoCompra: null,
-      pedidoCreado,
-      modalidadEntrega: modalidadFinal,
-      comunaCliente: comunaFinal,
-      respuestaTexto: respuestaFinal,
-      accionTomada: 'checkout_simulado_creado',
-    };
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const txt = (data?.candidates?.[0]?.content?.parts || [])
+      .filter((p) => !p.thought && p.text)
+      .map((p) => p.text)
+      .join('')
+      .trim();
+    if (!txt) return null;
+    return JSON.parse(txt);
+  } catch {
+    return null;
   }
-
-  return { interceptado: false };
 }
 
 /**
@@ -1281,8 +847,7 @@ export function verificarSkusEnRespuesta(textoRespuesta = '', skusPermitidos = [
 }
 
 /**
- * Determina si vale la pena invocar Gemini 4 Neon o si la respuesta determinística ya resuelve el turno.
- * Invocamos a Gemini cuando el cliente hace una pregunta sobre el producto cotizado o una pregunta abierta con '?'.
+ * Determina si corresponde redactar la respuesta con Gemini 2.5 Flash usando las instrucciones de los Agentes.
  */
 export function requiereRedaccionConGemini({
   textoCliente = '',
@@ -1293,29 +858,26 @@ export function requiereRedaccionConGemini({
 }) {
   if (forzarGemini || tieneNotaTecnica) return true;
 
-  const intencionesCeroTokens = new Set([
+  // En PREGUNTA_SOBRE_PRODUCTO_COTIZADO, activar Gemini siempre que la respuesta determinística caiga en el texto genérico o el cliente haga una pregunta abierta
+  if (
+    intencion === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' &&
+    (/^Tengo en pantalla tu cotizaci[oó]n/i.test(String(respuestaFallback || '').trim()) ||
+      String(textoCliente || '').includes('?'))
+  ) {
+    return true;
+  }
+
+  const intencionesPlantillaFija = new Set([
     'CANCELAR_PEDIDO',
     'ESTADO_PEDIDO',
     'SALUDO_RETOMA_CON_COTIZACION_PREVIA',
-    'CONSULTA_SUCURSAL',
-    'CONSULTA_HORARIO',
-    'CONSULTA_GARANTIAS',
-    'CONSULTA_RETIRO_DESPACHO',
     'SOLO_VEHICULO_SIN_REPUESTO',
     'SOLO_REPUESTO_SIN_VEHICULO',
     'FOTO_SIN_REPUESTO_IDENTIFICADO',
     'PIDIO_ENVIO_SIN_COMUNA',
     'MODIFICAR_DIRECCION_ENVIO',
   ]);
-  if (intencionesCeroTokens.has(intencion)) return false;
-
-  // En PREGUNTA_SOBRE_PRODUCTO_COTIZADO, solo usar Gemini cuando la respuesta determinística cayó en el mensaje genérico ("Tengo en pantalla tu cotización...")
-  if (
-    intencion === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' &&
-    !/^Tengo en pantalla tu cotizaci[oó]n/i.test(String(respuestaFallback || '').trim())
-  ) {
-    return false;
-  }
+  if (intencionesPlantillaFija.has(intencion)) return false;
 
   const limpio = String(textoCliente || '').trim();
   const palabras = limpio.split(/\s+/).filter(Boolean);
@@ -1324,7 +886,6 @@ export function requiereRedaccionConGemini({
     return false;
   }
 
-  // En una búsqueda de catálogo inicial directa, la plantilla concisa de 4 líneas del Orquestador es óptima y exacta
   if (
     intencion === 'BUSQUEDA_CATALOGO' &&
     !/\b(DIFERENCIA|CUAL\s+ME\s+CONVIENE|ORIGINAL\s+O\s+ALTERNATIVO|GARANTIA|COMO\s+SE\s+SI|POR\s+QUE|EXPLICA|RECOMIENDAS)\b/i.test(

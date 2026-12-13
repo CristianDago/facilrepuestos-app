@@ -50,7 +50,7 @@ import {
   clasificarIntencionConversacional,
   contieneRepuestoRealOCodigo,
   esCambioDeVehiculoRespectoASesion,
-  conducirFlujoCompraDeterministico,
+  entenderTurnoClienteConGeminiAgente1,
   redactarRespuestaConGeminiLuna,
 } from '../services/lunaConversacional.js';
 import {
@@ -105,6 +105,7 @@ import {
 } from '../services/logisticaTarifarioService.js';
 import {
   MARCAS_OFICIALES_WORDPRESS_FRP,
+  MODELOS_INICIO_BLOQUE_A_MARCA,
   construirIndiceFitmentCatalogoFrp,
   consultarPiezasVehiculoEnIndice,
   seleccionarPiezaConGeminiSobreCatalogoVehiculo,
@@ -654,25 +655,53 @@ const MARCAS_CONOCIDAS = Array.from(
 );
 
 const MODELOS_A_MARCA = {
+  ...MODELOS_INICIO_BLOQUE_A_MARCA,
   PORTER: 'HYUNDAI',
   H1: 'HYUNDAI',
   ACCENT: 'HYUNDAI',
   SANTA: 'HYUNDAI',
   TUCSON: 'HYUNDAI',
+  ELANTRA: 'HYUNDAI',
+  CRETA: 'HYUNDAI',
+  VENUE: 'HYUNDAI',
+  VERNA: 'HYUNDAI',
+  STAREX: 'HYUNDAI',
+  TERRACAN: 'HYUNDAI',
+  GALLOPER: 'HYUNDAI',
+  I10: 'HYUNDAI',
   FRONTIER: 'KIA',
   RIO: 'KIA',
   MORNING: 'KIA',
   SPORTAGE: 'KIA',
+  SOLUTO: 'KIA',
+  CERATO: 'KIA',
+  SORENTO: 'KIA',
+  SELTOS: 'KIA',
+  CARENS: 'KIA',
+  SONET: 'KIA',
   HILUX: 'TOYOTA',
   YARIS: 'TOYOTA',
   COROLLA: 'TOYOTA',
   RAV4: 'TOYOTA',
+  RAIZE: 'TOYOTA',
+  RUSH: 'TOYOTA',
+  FORTUNER: 'TOYOTA',
   NP300: 'NISSAN',
   NAVARA: 'NISSAN',
   VERSA: 'NISSAN',
   QASHQAI: 'NISSAN',
+  SENTRA: 'NISSAN',
+  TIIDA: 'NISSAN',
+  MARCH: 'NISSAN',
+  KICKS: 'NISSAN',
+  TERRANO: 'NISSAN',
+  V16: 'NISSAN',
   L200: 'MITSUBISHI',
   MONTERO: 'MITSUBISHI',
+  OUTLANDER: 'MITSUBISHI',
+  ASX: 'MITSUBISHI',
+  MIRAGE: 'MITSUBISHI',
+  KATANA: 'MITSUBISHI',
   PARTNER: 'PEUGEOT',
   BOXER: 'PEUGEOT',
   '208': 'PEUGEOT',
@@ -682,6 +711,15 @@ const MODELOS_A_MARCA = {
   DMAX: 'CHEVROLET',
   N300: 'CHEVROLET',
   GROOVE: 'CHEVROLET',
+  SPARK: 'CHEVROLET',
+  AVEO: 'CHEVROLET',
+  ONIX: 'CHEVROLET',
+  PRISMA: 'CHEVROLET',
+  CRUZE: 'CHEVROLET',
+  CAPTIVA: 'CHEVROLET',
+  TRACKER: 'CHEVROLET',
+  CORSA: 'CHEVROLET',
+  OPTRA: 'CHEVROLET',
   SWIFT: 'SUZUKI',
   BALENO: 'SUZUKI',
   CELERIO: 'SUZUKI',
@@ -694,25 +732,6 @@ const MODELOS_A_MARCA = {
   NOMADE: 'SUZUKI',
   ESCUDO: 'SUZUKI',
   SX4: 'SUZUKI',
-  SPARK: 'CHEVROLET',
-  AVEO: 'CHEVROLET',
-  ONIX: 'CHEVROLET',
-  PRISMA: 'CHEVROLET',
-  CRUZE: 'CHEVROLET',
-  CAPTIVA: 'CHEVROLET',
-  TRACKER: 'CHEVROLET',
-  CORSA: 'CHEVROLET',
-  OPTRA: 'CHEVROLET',
-  SENTRA: 'NISSAN',
-  TIIDA: 'NISSAN',
-  MARCH: 'NISSAN',
-  KICKS: 'NISSAN',
-  TERRANO: 'NISSAN',
-  V16: 'NISSAN',
-  OUTLANDER: 'MITSUBISHI',
-  ASX: 'MITSUBISHI',
-  MIRAGE: 'MITSUBISHI',
-  KATANA: 'MITSUBISHI',
   RANGER: 'FORD',
   FIESTA: 'FORD',
   FOCUS: 'FORD',
@@ -736,147 +755,45 @@ const MODELOS_A_MARCA = {
   XV: 'SUBARU',
   OUTBACK: 'SUBARU',
   LEGACY: 'SUBARU',
-  SOLUTO: 'KIA',
-  CERATO: 'KIA',
-  SORENTO: 'KIA',
-  SELTOS: 'KIA',
-  CARENS: 'KIA',
-  SONET: 'KIA',
-  ELANTRA: 'HYUNDAI',
-  CRETA: 'HYUNDAI',
-  VENUE: 'HYUNDAI',
-  VERNA: 'HYUNDAI',
-  STAREX: 'HYUNDAI',
-  TERRACAN: 'HYUNDAI',
-  GALLOPER: 'HYUNDAI',
-  I10: 'HYUNDAI',
-  RAIZE: 'TOYOTA',
-  RUSH: 'TOYOTA',
-  FORTUNER: 'TOYOTA',
-  MG3: 'MG',
-  MG5: 'MG',
-  MG6: 'MG',
-  'MG 350': 'MG',
-  MG350: 'MG',
-  '350': 'MG',
-  'MG 360': 'MG',
-  MG360: 'MG',
-  '360': 'MG',
-  'MG 550': 'MG',
-  MG550: 'MG',
-  '550': 'MG',
-  'MG 750': 'MG',
-  MG750: 'MG',
-  '750': 'MG',
-  'MG GT': 'MG',
-  MGGT: 'MG',
-  ZS: 'MG',
-  ZX: 'MG',
-  RX5: 'MG',
-  HS: 'MG',
-  T60: 'MAXUS',
-  G10: 'MAXUS',
-  V80: 'MAXUS',
-  // Modelos marcas chinas y comerciales frecuentes en Chile
-  S100: 'CHANGAN',
-  S200: 'CHANGAN',
-  S300: 'CHANGAN',
-  S400: 'CHANGAN',
-  A500: 'CHANGAN',
-  MD201: 'CHANGAN',
-  M201: 'CHANGAN',
-  MS201: 'CHANGAN',
-  ALSVIN: 'CHANGAN',
-  CS15: 'CHANGAN',
-  CS35: 'CHANGAN',
-  CS55: 'CHANGAN',
-  EADO: 'CHANGAN',
-  HUNTER: 'CHANGAN',
-  'ARRIZO 3': 'CHERY',
-  'ARRIZO 5': 'CHERY',
-  'TIGGO 2': 'CHERY',
-  'TIGGO 3': 'CHERY',
-  'TIGGO 4': 'CHERY',
-  'TIGGO 7': 'CHERY',
-  'TIGGO 8': 'CHERY',
-  TIGGO: 'CHERY',
-  ARRIZO: 'CHERY',
-  IQ: 'CHERY',
-  FULWIN: 'CHERY',
-  S2: 'JAC',
-  JS2: 'JAC',
-  S3: 'JAC',
-  JS3: 'JAC',
-  S4: 'JAC',
-  JS4: 'JAC',
-  J2: 'JAC',
-  J3: 'JAC',
-  J4: 'JAC',
-  J5: 'JAC',
-  J6: 'JAC',
-  S5: 'JAC',
-  T6: 'JAC',
-  T8: 'JAC',
-  A137: 'JAC',
-  J137: 'JAC',
-  URBAN: 'JAC',
-  '1061': 'JAC',
-  SUNRAY: 'JAC',
-  REFINE: 'JAC',
-  MIDI: 'FOTON',
-  TM3: 'FOTON',
-  TM5: 'FOTON',
-  TUNLAND: 'FOTON',
-  AUMARK: 'FOTON',
-  VIEW: 'FOTON',
   COMPASS: 'JEEP',
   RENEGADE: 'JEEP',
   CHEROKEE: 'JEEP',
   WRANGLER: 'JEEP',
   PATRIOT: 'JEEP',
+  T60: 'MAXUS',
+  G10: 'MAXUS',
+  V80: 'MAXUS',
+  V90: 'MAXUS',
+  ZS: 'MG',
+  ZX: 'MG',
+  HS: 'MG',
+  S100: 'CHANGAN',
+  S200: 'CHANGAN',
+  S300: 'CHANGAN',
+  S400: 'CHANGAN',
+  A137: 'JAC',
+  J137: 'JAC',
+  '1061': 'JAC',
   'JOYEAR XL': 'DFM',
   'JOYEAR X3': 'DFM',
   'JOYEAR X5': 'DFM',
   'JOYEAR S50': 'DFM',
   'JOYEAR S500': 'DFM',
-  JOYEAR: 'DFM',
-  A30: 'DFM',
   AX3: 'DFM',
-  AX4: 'DFM',
-  AX5: 'DFM',
-  AX7: 'DFM',
-  SX5: 'DFM',
-  SX6: 'DFM',
-  S50: 'DFM',
-  S500: 'DFM',
-  VOLEEX: 'GREAT WALL',
   C10: 'GREAT WALL',
   C20: 'GREAT WALL',
-  C30: 'GREAT WALL',
+  C50: 'GREAT WALL',
   'WINGLE 3': 'GREAT WALL',
   'WINGLE 5': 'GREAT WALL',
   'WINGLE 6': 'GREAT WALL',
   'WINGLE 7': 'GREAT WALL',
-  WINGLE: 'GREAT WALL',
-  POER: 'GREAT WALL',
-  M4: 'GREAT WALL',
-  H2: 'GREAT WALL',
-  H3: 'GREAT WALL',
-  H5: 'GREAT WALL',
-  C50: 'GREAT WALL',
-  HOVER: 'GREAT WALL',
-  H6: 'HAVAL',
-  JOLION: 'HAVAL',
-  VIGUS: 'JMC',
-  TOURING: 'JMC',
-  CARRYING: 'JMC',
-  CONQUER: 'JMC',
-  'GRAND AVENUE': 'JMC',
   OLEY: 'FAW',
   V60: 'FAW',
   R7: 'FAW',
   B30: 'FAW',
   B50: 'FAW',
+  T80: 'FAW',
+  D60: 'FAW',
   X55: 'BAIC',
   X65: 'BAIC',
   X35: 'BAIC',
@@ -903,97 +820,24 @@ const MODELOS_A_MARCA = {
   '620': 'LIFAN',
   '320': 'LIFAN',
   '520': 'LIFAN',
-  X60: 'LIFAN',
-  X50: 'LIFAN',
-  FOISON: 'LIFAN',
-  GS3: 'GAC',
-  GS4: 'GAC',
-  GS5: 'GAC',
-  GS8: 'GAC',
-  GONOW: 'GAC',
-  EMKOO: 'GAC',
-  EMZOOM: 'GAC',
   H220: 'BRILLIANCE',
   H230: 'BRILLIANCE',
   V3: 'BRILLIANCE',
   V5: 'BRILLIANCE',
-  FSV: 'BRILLIANCE',
-  FRV: 'BRILLIANCE',
-  EUPHORIA: 'BRILLIANCE',
-  KONECT: 'BRILLIANCE',
-  SPLENDOR: 'BRILLIANCE',
-  F0: 'BYD',
-  F3: 'BYD',
-  F3R: 'BYD',
-  G3: 'BYD',
-  S6: 'BYD',
-  LC: 'GEELY',
-  CK: 'GEELY',
-  MK: 'GEELY',
-  EC7: 'GEELY',
-  EX7: 'GEELY',
-  GX7: 'GEELY',
-  EMGRAND: 'GEELY',
-  COOLRAY: 'GEELY',
-  GX3: 'GEELY',
-  AZKARRA: 'GEELY',
-  OKAVANGO: 'GEELY',
-  X7: 'GEELY',
-  HAISE: 'JINBEI',
-  G7: 'FOTON',
-  TERRACOTA: 'FOTON',
-  FT500: 'FOTON',
-  'FT-CREW': 'FOTON',
-  FTCREW: 'FOTON',
-  K1: 'FOTON',
-  DEER: 'GREAT WALL',
-  SAFE: 'GREAT WALL',
-  SOCOOL: 'GREAT WALL',
-  FLORID: 'GREAT WALL',
-  ADMIRAL: 'ZX AUTO',
-  'GRAND TIGER': 'ZX AUTO',
-  TERRALORD: 'ZX AUTO',
-  'RICH 6': 'ZNA',
-  DF6: 'ZNA',
-  RICH: 'ZNA',
   H2L: 'BRILLIANCE',
   X30: 'BRILLIANCE',
   T30: 'BRILLIANCE',
   T32: 'BRILLIANCE',
   T50: 'BRILLIANCE',
   T52: 'BRILLIANCE',
-  MINYI: 'HAFEI',
-  RUIYI: 'HAFEI',
-  ZHONGYI: 'HAFEI',
-  CX70: 'CHANGAN',
-  CV1: 'CHANGAN',
-  CV2: 'CHANGAN',
-  CM5: 'CHANGAN',
-  CM10: 'CHANGAN',
-  CS75: 'CHANGAN',
-  CS85: 'CHANGAN',
-  'UNI-T': 'CHANGAN',
-  'UNI-K': 'CHANGAN',
-  'ARRIZO 7': 'CHERY',
-  'GRAND TIGGO': 'CHERY',
-  SKIN: 'CHERY',
-  DESTINY: 'CHERY',
-  BEAT: 'CHERY',
-  FACE: 'CHERY',
-  S21: 'CHERY',
-  H30: 'DFM',
-  S30: 'DFM',
-  SUCCE: 'DFM',
-  AX5: 'DFM',
-  S500: 'DFM',
-  X200: 'JAC',
-  REIN: 'JAC',
-  JS6: 'JAC',
-  JS8: 'JAC',
-  V90: 'MAXUS',
-  T80: 'FAW',
-  D60: 'FAW',
-  X70: 'JETOUR',
+  F0: 'BYD',
+  F3: 'BYD',
+  F3R: 'BYD',
+  G3: 'BYD',
+  S6: 'BYD',
+  EX7: 'GEELY',
+  GX7: 'GEELY',
+  X7: 'GEELY',
   DASHING: 'JETOUR',
   C5: 'OMODA',
   'HAIMA 2': 'HAIMA',
@@ -3258,20 +3102,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
 
-  // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 ───────────────────────
+  // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 (REGLAS + GEMINI 2.5 FLASH) ───
   const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
-  if (analisisNegacionTurno.palabrasExcluidas.length > 0 && carritoActual.length > 0) {
-    // Limpiar del carrito cualquier producto rechazado por el cliente (ej. "no los metales" o "pero busco el alternador")
-    carritoActual = carritoActual.filter((it) => {
-      const nomUpper = String(it.nombre || '')
-        .toUpperCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-      return !analisisNegacionTurno.palabrasExcluidas.some((ex) =>
-        new RegExp(`\\b${ex}S?\\b`).test(nomUpper)
-      );
-    });
-  }
   const infoRepuestoActual = extraerRepuestoYCategoria(
     analisisNegacionTurno.textoSinNegaciones,
     vehiculo
@@ -3285,6 +3117,71 @@ export async function ejecutarCascadaAgenteOmnicanal({
     tieneFoto: Boolean(fotoUrl),
     sesion: { ...sesion, carritoCotizado: carritoActual },
   });
+
+  // Si la oración del cliente es conversacional o correctiva (3+ palabras), consultar en paralelo al motor NLU Gemini 2.5 Flash del Agente 1
+  // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
+  if (
+    modoForzado === 'auto' &&
+    String(textoBruto || '').trim().split(/\s+/).length >= 3 &&
+    (analisisNegacionTurno.esFraseCorrectiva ||
+      clasificacion.tipo === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO' ||
+      clasificacion.tipo === 'SALUDO_O_CONVERSACION_INICIAL' ||
+      infoRepuestoActual.tokensRepuesto.length === 0)
+  ) {
+    const nluGemini = await entenderTurnoClienteConGeminiAgente1({
+      textoCliente: textoBruto,
+      sesion: { ...sesion, carritoCotizado: carritoActual },
+      vehiculoActual: vehiculo,
+    });
+    if (nluGemini) {
+      if (Array.isArray(nluGemini.repuestoBuscado?.palabrasExcluidas)) {
+        for (const ex of nluGemini.repuestoBuscado.palabrasExcluidas) {
+          const exUp = String(ex || '').trim().toUpperCase();
+          if (exUp.length >= 3 && !analisisNegacionTurno.palabrasExcluidas.includes(exUp)) {
+            analisisNegacionTurno.palabrasExcluidas.push(exUp);
+          }
+        }
+      }
+      if (
+        nluGemini.comunaDetectada &&
+        typeof nluGemini.comunaDetectada === 'string' &&
+        nluGemini.comunaDetectada !== 'null' &&
+        !sesion.comunaCliente
+      ) {
+        const cotCom = cotizarDespachoAnticipado({ direccionOComuna: nluGemini.comunaDetectada });
+        if (cotCom?.comunaDetectada) {
+          sesion.comunaCliente = cotCom.comunaDetectada;
+        }
+      }
+      if (
+        nluGemini.intencion &&
+        [
+          'CONSULTA_SUCURSAL',
+          'CONSULTA_RETIRO_DESPACHO',
+          'CONSULTA_HORARIO',
+          'CONSULTA_GARANTIAS',
+          'ATENCION_HUMANA',
+          'ESTADO_PEDIDO',
+        ].includes(nluGemini.intencion) &&
+        !nluGemini.repuestoBuscado?.tieneRepuesto
+      ) {
+        clasificacion.tipo = nluGemini.intencion;
+      }
+    }
+  }
+
+  if (analisisNegacionTurno.palabrasExcluidas.length > 0 && carritoActual.length > 0) {
+    // Limpiar del carrito cualquier producto rechazado por el cliente (ej. "no los metales" o "pero busco el alternador")
+    carritoActual = carritoActual.filter((it) => {
+      const nomUpper = String(it.nombre || '')
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return !analisisNegacionTurno.palabrasExcluidas.some((ex) =>
+        new RegExp(`\\b${ex}S?\\b`).test(nomUpper)
+      );
+    });
+  }
 
   // Si el cliente tiene un producto cotizado en pantalla y plantea una discrepancia o duda física específica
   // que requiere verificar la pieza en bodega/mostrador (ej. "revisa que es de 3 pernos", "la que te mande es de 4 pernos", "si quiero confirmar que sea la misma pieza que necesito"),
@@ -3662,10 +3559,27 @@ export async function ejecutarCascadaAgenteOmnicanal({
       subConsultas: repuestoPendienteNuevo ? [repuestoPendienteNuevo] : [],
     });
 
+    const fichaCarritoActiva = carritoActual
+      .map(
+        (c) =>
+          `• SKU: ${c.skuPublicoFrp} | Nombre completo: ${c.nombre} | Precio IVA inc.: $${Number(
+            c.precioVentaConIva || 0
+          ).toLocaleString('es-CL')} | Stock total: ${c.stock || 1} (Santiago: ${
+            c.stockSantiago ?? c.stock ?? 1
+          }, Rancagua: ${c.stockRancagua ?? 0}) | Años: ${c.anioDesde || 'todos'}-${
+            c.anioHasta || 'todos'
+          } | Link compra: ${c.urlProductoWoo}`
+      )
+      .join('\n');
+
     const respuestaNatural = (await redactarRespuestaConGeminiLuna({
       textoCliente: textoBruto,
       historialMensajes: sesion.mensajes || [],
-      contextoSituacion: `INTENCIÓN DETECTADA: ${clasificacion.tipo}\nRESPUESTA BASE OBLIGATORIA A TRANSMITIR:\n${hechoBase}`,
+      contextoSituacion: `INTENCIÓN DETECTADA: ${clasificacion.tipo}\nVEHÍCULO DEL CLIENTE: ${
+        vehiculo ? `${vehiculo.marca || ''} ${vehiculo.modelo || ''} ${vehiculo.anio || ''}`.trim() : 'No especificado'
+      }\nPRODUCTOS ACTIVOS COTIZADOS EN PANTALLA:\n${
+        fichaCarritoActiva || 'Ninguno'
+      }\nRESPUESTA BASE OBLIGATORIA A TRANSMITIR:\n${hechoBase}`,
       skusPermitidos: carritoActual.map((c) => c.skuPublicoFrp),
       respuestaFallback: hechoBase,
       intencion: clasificacion.tipo,

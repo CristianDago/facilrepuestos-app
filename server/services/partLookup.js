@@ -1,4 +1,5 @@
 import { db } from '../config/firebase.js';
+import { MARCAS_OFICIALES_WORDPRESS_FRP } from './catalogoFitmentFrp.js';
 
 /**
  * Sufijos de procedencia usados en códigos de producto por importadoras en Chile
@@ -246,11 +247,7 @@ const CATEGORIAS_KEYWORDS = [
   },
 ];
 
-const MARCAS_AUTOS = [
-  'SUZUKI', 'TOYOTA', 'HYUNDAI', 'KIA', 'CHEVROLET', 'NISSAN', 'FORD', 'VOLKSWAGEN',
-  'MAZDA', 'MITSUBISHI', 'PEUGEOT', 'RENAULT', 'CITROËN', 'CITROEN', 'CHERY',
-  'MG', 'HAVAL', 'GREAT WALL', 'JAC', 'CHANGAN', 'HONDA', 'SUBARU', 'FIAT', 'JEEP', 'DFM', 'SSANGYONG',
-];
+const MARCAS_AUTOS = MARCAS_OFICIALES_WORDPRESS_FRP;
 
 const FABRICANTES_CAJA = [
   'NET MOTORS', 'NETMOTORS', 'BOSCH', 'VALEO', 'MANN-FILTER', 'KYB', 'NGK', 'DENSO',

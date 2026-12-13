@@ -27,6 +27,10 @@ import {
 } from '../services/woocommerceSync.js';
 import { evaluarLogisticaYDespachoAgente3 } from './agente3LogisticaYProveedores.js';
 import { obtenerConfiguracionAgentesIA } from './configAgentesService.js';
+import {
+  MARCAS_OFICIALES_WORDPRESS_FRP,
+  MODELOS_INICIO_BLOQUE_A_MARCA,
+} from '../services/catalogoFitmentFrp.js';
 
 const GCP_PROJECT =
   process.env.GCP_PROJECT ||
@@ -139,8 +143,13 @@ function extraerDatosPadronDesdeTextoOcr(textoOcr = '') {
     .filter((l) => /^:\s*[A-Z0-9]/.test(l))
     .map((l) => l.replace(/^:\s*/, '').trim());
 
-  const MARCAS_PADRON_REGEX =
-    /\b(DFLM|DFM|DONGFENG|DONG\s*FENG|DFSK|CHERY|JAC|CHANGAN|GREAT\s*WALL|HAVAL|MG|BYD|LIFAN|GAC|FOTON|MAXUS|GEELY|BAIC|BRILLIANCE|ZNA|ZX\s*AUTO|MAHINDRA|SSANGYONG|HYUNDAI|KIA|TOYOTA|NISSAN|MITSUBISHI|SUZUKI|MAZDA|SUBARU|HONDA|CHEVROLET|FORD|PEUGEOT|CITROEN|RENAULT|OPEL|VOLKSWAGEN|VW|FIAT|JEEP|RAM|DODGE|BMW|MERCEDES|AUDI|VOLVO)\b/;
+  const marcasRegexStr = Array.from(
+    new Set([...MARCAS_OFICIALES_WORDPRESS_FRP, 'DFLM', 'DONGFENG', 'DONG FENG', 'ZX AUTO', 'VW'])
+  )
+    .sort((a, b) => b.length - a.length)
+    .map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*'))
+    .join('|');
+  const MARCAS_PADRON_REGEX = new RegExp(`\\b(${marcasRegexStr})\\b`);
 
   if (!marcaVehiculo) {
     const mMarcaGlobal = upper.match(MARCAS_PADRON_REGEX);
@@ -161,14 +170,14 @@ function extraerDatosPadronDesdeTextoOcr(textoOcr = '') {
   }
 
   if (!modeloVehiculo) {
-    // Buscar líneas que contengan modelos conocidos o patrones como "JOYEAR S50 LUXURY 1.5", "REFRITRUCK C31 1.5"
+    const modelosRegexStr = Object.keys(MODELOS_INICIO_BLOQUE_A_MARCA)
+      .sort((a, b) => b.length - a.length)
+      .map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
+    const rxModelos = new RegExp(`\\b(${modelosRegexStr})\\b`);
     for (const l of [...valoresDosPuntos, ...lineas]) {
       const limpia = l.replace(/^:\s*/, '').trim();
-      if (
-        /\b(JOYEAR|S50|S500|SX6|AX7|AX4|REFRITRUCK|C31|C32|C35|K07|K01|TIGGO|ARRIZO|JS2|JS3|JS4|S2|S3|T6|T8|SUNRAY|CS15|CS35|CS55|MD201|S100|S200|A500|WINGLE|POER|H6|JOLION|ZS|ZX|MG5|MG3|620|520|X60|GS3|GS4|MIDI|TM3|G10|T60|V80)\b/.test(
-          limpia
-        )
-      ) {
+      if (rxModelos.test(limpia)) {
         modeloVehiculo = limpia.replace(/^MODELO\s*[:.]?\s*/, '').trim();
         break;
       }

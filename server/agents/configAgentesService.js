@@ -11,7 +11,7 @@ import { db } from '../config/firebase.js';
 
 const COLECCION_CONFIG = 'configuracion_sistema';
 const DOC_AGENTES_IA = 'cerebros_agentes_ia';
-const VERSION_ESQUEMA_CONOCIMIENTO = 10;
+const VERSION_ESQUEMA_CONOCIMIENTO = 11;
 
 export const MODELOS_GEMINI_DISPONIBLES = [
   { id: 'gemini-4.0-neon', nombre: 'Gemini 4 Neon (Ultra Rápido · Recomendado Agentes)' },
@@ -44,10 +44,10 @@ REGLAS DE ORQUESTACIÓN Y CERO TEXTO EXCESIVO:
 3. Si el cliente hace una pregunta puntual (ej. "¿Es el par completo?", "¿Es la única sucursal?", "¿Tienes más fotos?"), responde primero con un Sí/No claro sobre el producto ya cotizado y NUNCA vuelvas a preguntarle qué repuesto busca ni qué vehículo tiene.
 4. NUNCA inventes un SKU, stock ni precio que no venga del Agente 2 o Agente 4.
 5. NUNCA envíes links de pago sueltos ni menciones nombres de proveedores internos (todo es de facilrepuestos.cl).`,
-      contextoExtra: `FLUJO DE PRIORIDAD DEL ORQUESTADOR:
-Paso 0: Agrupar ráfagas de mensajes consecutivos del cliente (ventana de 5 segundos).
-Paso 1: Ejecutar el Motor de Intención Contextual del Agente 1 (detectando si es cotización nueva, duda sobre el producto ya cotizado, elección de retiro/envío a región, postventa/número de seguimiento o solicitud de asistente humano).
-Paso 2: Si es cotización nueva -> Agente 6 (Adicionales) -> Agente 2 (ERP y Limpieza de Nombre) -> Cotización corta de 4 líneas con link de tienda + pregunta de retiro vs despacho.`,
+      contextoExtra: `FLUJO DE PRIORIDAD DEL ORQUESTADOR (ARQUITECTURA HÍBRIDA LUNA-FIRST + MULTI-PROVEEDOR):
+Paso 0: Agrupar ráfagas de mensajes consecutivos del cliente (ventana de 5 segundos) y reconocer emojis de confirmación (👍, 👌, ✅).
+Paso 1: Ejecutar el Motor de Intención Contextual del Agente 1 (detectando pieza, vehículo, negaciones "no los metales / no quiero el X sino el Y", dudas sobre el carrito, elección de retiro/envío o postventa). Si mezcla una duda del Agente 1 con una consulta de despacho del Agente 3, fusiona ambos bloques en una sola respuesta.
+Paso 2: Si es cotización -> Agente 2 (Motor Híbrido en paralelo: Stock Propio Olivares 224 / ERP Local + Cerebro Conversational Analytics de Luna con sesionId persistente) -> Agente 6 (Adicionales) -> Agente 5 (Link directo WooCommerce) + Agente 3 (si indicó comuna).`,
       activo: true,
     },
 
@@ -86,11 +86,11 @@ Paso 2: Si es cotización nueva -> Agente 6 (Adicionales) -> Agente 2 (ERP y Lim
    - Proveedores con Portal ERP Propio (SKUs FRP-LOC-*, FRP-TND-*): Tiendas conectadas con su propio Tenant ERP interno.
    - Proveedores de Cotización por WhatsApp en Mesa de Abastecimiento (SKUs FRP-WSP-*): Tiendas externas (como Global Repuestos y especialistas por marca) registradas en la Mesa de Abastecimiento WSP.
 
-2. REGLAS DE MATCHING ESTRICTO Y SUSTANTIVO PRINCIPAL (CABEZA DE PIEZA):
-   - Descarte por palabrasExcluidas: Si el Agente 1 detectó palabras negadas por el cliente ("no los metales", "no la correa"), descarta con -50 cualquier ítem que las contenga.
-   - Validación de Sustantivo Principal (Cabeza): Prohibido devolver una sub-pieza o accesorio (CORREA, POLEA, TENSOR, METAL, SOPORTE, MANGUERA, DEPOSITO, TAPA, SENSOR, EMPAQUETADURA, RETEN, BUJE, GUARDAPOLVO, HORQUILLA, PIOLA, CROMADO, MOLDURA, BISEL, MARCO, MENSULA) cuando el cliente pidió la pieza principal (ej. ALTERNADOR, AXIAL, RADIADOR, PARACHOQUE, NEBLINERO, EMBRAGUE) sin pedir ese sub-componente.
-   - Descarte Absoluto de Lado y Posición Opuesta: Si el cliente pide IZQUIERDO/LH (y no ambos) se descarta de raíz (-50) cualquier producto DERECHO/RH (y viceversa). Si pide DELANTERO se descarta de raíz cualquier TRASERO (y viceversa), tanto en búsqueda local como en el Co-Piloto de Luna.
-   - Cruzar familia de modelos equivalentes (ej. JAC S2 <-> JS2, JAC S3 <-> JS3, JAC S4 <-> JS4), cilindrada y rango de años compatible.
+2. REGLAS DEL MOTOR HÍBRIDO LUNA-FIRST Y SUSTANTIVO PRINCIPAL (CABEZA DE PIEZA):
+   - Motor Híbrido con Memoria Persistente: Consulta en paralelo el inventario propio/local (FRP-OWN-*, FRP-LOC-*) y el cerebro de Luna (Conversational Analytics sobre v_agente_catalogo con sesionId persistente por cliente), filtrando estrictamente por stock vendible en Santiago y Rancagua (> 0, excluyendo La Serena).
+   - Descarte por palabrasExcluidas y skusExcluidos: Si el Agente 1 detectó palabras o SKUs rechazados por el cliente ("no los metales", "no quiero el parachoque solo marco bisel"), quedan descartados de raíz (-50).
+   - Validación de Sustantivo Principal (Cabeza) y Sub-piezas de Carrocería: Prohibido devolver una sub-pieza no pedida (CORREA por ALTERNADOR, METAL por AXIAL) y prohibido devolver el PARACHOQUE completo cuando el cliente menciona una sub-pieza (MARCO, BISEL, MOLDURA, REJILLA, GRILLA, MENSULA, SOPORTE, CROMADO, ALMA). MOLDURA <-> MARCO <-> BISEL <-> EMBELLECEDOR se evalúan como familia equivalente.
+   - Descarte Absoluto y Herencia de Lado/Posición: Si el cliente pide IZQUIERDO/LH se descarta de raíz (-50) cualquier DERECHO/RH (y viceversa). Si el cliente corrige la pieza sin repetir el lado, hereda el lado indicado en el turno anterior. Si pide ambos lados ("izquierdo y derecho") y solo hay stock de uno, cotiza el disponible y ofrece buscar el lado agotado en Mesa WSP.
 
 3. REGLA DE ENRUTAMIENTO DE ESCALAMIENTOS POR ORIGEN (TRES CANALES SEPARADOS):
    - A) SI EL PRODUCTO ES DE SOLUPARTS (FRP-SOL-*): El escalamiento se debe cargar directamente en Soluparts (tabla BigQuery soluparts-mostrador-prod.soluparts.escalamientos / portal.soluparts.cl/escalamiento) con ID neutro ESC-xxxxxx, ocultando 100% el teléfono del cliente y cualquier mención a FácilRepuestos o FRP.

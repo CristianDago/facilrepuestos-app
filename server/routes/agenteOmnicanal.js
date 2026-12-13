@@ -103,6 +103,12 @@ import {
   cotizarDespachoAnticipado,
   obtenerNodosDespachoActivos,
 } from '../services/logisticaTarifarioService.js';
+import {
+  MARCAS_OFICIALES_WORDPRESS_FRP,
+  construirIndiceFitmentCatalogoFrp,
+  consultarPiezasVehiculoEnIndice,
+  seleccionarPiezaConGeminiSobreCatalogoVehiculo,
+} from '../services/catalogoFitmentFrp.js';
 
 
 const router = Router();
@@ -197,13 +203,16 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
     return {
       itemsInventario: cacheCatalogoAgente.itemsInventario,
       todasReglas: cacheCatalogoAgente.todasReglas,
+      indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
     };
   }
-  const [conSnap, invSnap] = await Promise.all([
+  const [conSnap, invSnap, provSnap] = await Promise.all([
     db.collection(COLECCION_CONOCIMIENTO).get(),
     db.collection(COLECCION_INVENTARIO).get(),
+    db.collection(COLECCION_PROVEEDORES).get().catch(() => ({ docs: [] })),
   ]);
   const todasReglas = conSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const todosProveedores = (provSnap.docs || []).map((d) => ({ id: d.id, ...d.data() }));
   // Excluir cualquier ítem antiguo de Global (ya que Global es únicamente proveedor de cotización WSP y no de Ailoo/ERP interno)
   const itemsInventario = invSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
@@ -216,15 +225,31 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
     );
 
   const palabrasPiezasCatalogo = indexarVocabularioYModelosDesdeCatalogo(itemsInventario);
+  const indiceFitmentFrp = construirIndiceFitmentCatalogoFrp(itemsInventario, todosProveedores);
+
+  // Sincronizar automáticamente las marcas y modelos descubiertos en `v_agente_catalogo_frp` y proveedores
+  for (const mDesc of indiceFitmentFrp.marcasTrabajadas || []) {
+    if (mDesc && !MARCAS_CONOCIDAS.includes(mDesc)) {
+      MARCAS_CONOCIDAS.push(mDesc);
+    }
+  }
+  if (indiceFitmentFrp.modeloAMarcaMap) {
+    for (const [modKey, marcaVal] of Object.entries(indiceFitmentFrp.modeloAMarcaMap)) {
+      if (modKey && marcaVal && !MODELOS_A_MARCA[modKey] && !palabrasPiezasCatalogo.has(modKey)) {
+        MODELOS_A_MARCA[modKey] = marcaVal;
+      }
+    }
+  }
 
   cacheCatalogoAgente = {
     ...cacheCatalogoAgente,
     itemsInventario,
     todasReglas,
     palabrasPiezasCatalogo,
+    indiceFitmentFrp,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
-  return { itemsInventario, todasReglas };
+  return { itemsInventario, todasReglas, indiceFitmentFrp };
 }
 
 /**
@@ -577,66 +602,17 @@ const PADRON_PATENTES_DEMO = {
   },
 };
 
-const MARCAS_CONOCIDAS = [
-  'GREAT WALL',
-  'HYUNDAI',
-  'KIA',
-  'TOYOTA',
-  'NISSAN',
-  'MITSUBISHI',
-  'PEUGEOT',
-  'CITROEN',
-  'CHEVROLET',
-  'MAZDA',
-  'SUZUKI',
-  'FORD',
-  'VOLKSWAGEN',
-  'SSANGYONG',
-  'SUBARU',
-  'CHANGAN',
-  'CHERY',
-  'JAC',
-  'DFM',
-  'DONGFENG',
-  'DFSK',
-  'JMC',
-  'BAIC',
-  'HAVAL',
-  'MG',
-  'MAXUS',
-  'LIFAN',
-  'ZOTYE',
-  'GEELY',
-  'FAW',
-  'HAFEI',
-  'BRILLIANCE',
-  'FOTON',
-  'GAC',
-  'OMODA',
-  'JETOUR',
-  'KYC',
-  'JEEP',
-  'DODGE',
-  'RAM',
-  'FIAT',
-  'RENAULT',
-  'OPEL',
-  'HONDA',
-  'BYD',
-  'MAHINDRA',
-  'ZX AUTO',
-  'KARRY',
-  'KAIYI',
-  'SWM',
-  'SHINERAY',
-  'JINBEI',
-  'ZNA',
-  'HAIMA',
-  'CHANGHE',
-  'GONOW',
-  'SMA',
-  'ZX',
-];
+const MARCAS_CONOCIDAS = Array.from(
+  new Set([
+    ...MARCAS_OFICIALES_WORDPRESS_FRP,
+    'DONGFENG',
+    'ZX AUTO',
+    'KAIYI',
+    'SWM',
+    'CHANGHE',
+    'SMA',
+  ])
+);
 
 const MODELOS_A_MARCA = {
   PORTER: 'HYUNDAI',
@@ -3700,7 +3676,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
   const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo, carritoActual);
 
-  const { todasReglas, itemsInventario } = await obtenerCatalogoEInteligenciaCacheada();
+  const { todasReglas, itemsInventario, indiceFitmentFrp } = await obtenerCatalogoEInteligenciaCacheada();
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
@@ -4496,15 +4472,56 @@ export async function ejecutarCascadaAgenteOmnicanal({
         piezasClaveEnSub.length >= 2);
 
     if (requiereCerebroLuna) {
-      const consultaCopiloto = await consultarCerebroLunaSoluparts({
-        sesionId: sesion?.id || '',
-        textoConsulta: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
-        vehiculo,
-        itemsInventario,
-      });
-      if (consultaCopiloto.itemsEncontrados.length > 0) {
+      // 1) Selector Semántico Nativo de Repuestín sobre `v_agente_catalogo_frp` (funciona para las 74 marcas de WordPress y cualquier proveedor nuevo):
+      //    Gemini lee la frase completa del cliente + todas las piezas con stock del vehículo y elige el SKU exacto.
+      const piezasVehiculoIndice =
+        vehiculo?.marca && vehiculo?.modelo
+          ? consultarPiezasVehiculoEnIndice({
+              indice: indiceFitmentFrp,
+              marca: vehiculo.marca,
+              modelo: vehiculo.modelo,
+              anio: vehiculo.anio,
+              soloConStock: true,
+            })
+          : [];
+
+      const [seleccionNativaFrp, consultaCopiloto] = await Promise.all([
+        piezasVehiculoIndice.length > 0
+          ? seleccionarPiezaConGeminiSobreCatalogoVehiculo({
+              textoCliente: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
+              vehiculo,
+              piezasDelVehiculo: piezasVehiculoIndice,
+            })
+          : Promise.resolve(null),
+        consultarCerebroLunaSoluparts({
+          sesionId: sesion?.id || '',
+          textoConsulta: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
+          vehiculo,
+          itemsInventario,
+        }),
+      ]);
+
+      const itemsNativosSeleccionados =
+        seleccionNativaFrp && Array.isArray(seleccionNativaFrp.skusSeleccionados) && seleccionNativaFrp.skusSeleccionados.length > 0
+          ? seleccionNativaFrp.skusSeleccionados
+              .map((skuSel) =>
+                itemsInventario.find(
+                  (it) => String(it.skuPublicoFrp || '').toUpperCase() === String(skuSel).toUpperCase()
+                )
+              )
+              .filter(Boolean)
+          : [];
+
+      const itemsCombinadosIa = [
+        ...itemsNativosSeleccionados,
+        ...(consultaCopiloto.itemsEncontrados || []).filter(
+          (itL) => !itemsNativosSeleccionados.some((itN) => itN.id === itL.id)
+        ),
+      ];
+
+      if (itemsCombinadosIa.length > 0) {
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
-        const nuevosDesdeLuna = consultaCopiloto.itemsEncontrados
+        const nuevosDesdeLuna = itemsCombinadosIa
           .filter((item) => {
             const nomNorm = normalizarTextoAutomotriz(String(item.nombre || ''))
               .toUpperCase()
@@ -4528,7 +4545,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
           }));
         if (nuevosDesdeLuna.length > 0) {
           // Conservar primero cualquier candidato de Stock Propio Olivares 224 o Proveedor ERP Local (no-Soluparts),
-          // y para Soluparts priorizar la selección semántica de Luna.
+          // y para Soluparts priorizar la selección semántica de `v_agente_catalogo_frp` + Luna.
           const candidatosNoSoluparts = candidatosSub.filter((c) => c.item.nodoAilooId !== 'soluparts');
           const combinadosHibridos = [...candidatosNoSoluparts];
           for (const cLuna of nuevosDesdeLuna) {

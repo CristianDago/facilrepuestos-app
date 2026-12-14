@@ -3424,6 +3424,33 @@ export async function ejecutarCascadaAgenteOmnicanal({
     analisisNegacionTurno.textoSinNegaciones,
     vehiculo
   );
+  let repuestoPendienteSesionEfectivo = sesion.repuestoPendienteContexto || null;
+  if (
+    !repuestoPendienteSesionEfectivo?.resumenRepuesto &&
+    carritoActual.length === 0 &&
+    Array.isArray(sesion?.mensajes) &&
+    sesion.mensajes.length > 0
+  ) {
+    const ultimosClientes = sesion.mensajes
+      .filter((m) => m.autor === 'cliente' && m.texto && !/^\[Foto\b/i.test(String(m.texto).trim()))
+      .slice(-4)
+      .reverse();
+    for (const msgAnt of ultimosClientes) {
+      const infoAnt = extraerRepuestoYCategoria(String(msgAnt.texto || ''), vehiculo);
+      if (
+        infoAnt.tokensRepuesto.length > 0 &&
+        contieneRepuestoRealOCodigo(String(msgAnt.texto || ''), infoAnt.tokensRepuesto)
+      ) {
+        repuestoPendienteSesionEfectivo = {
+          tokensRepuesto: infoAnt.tokensRepuesto,
+          resumenRepuesto: infoAnt.resumenRepuesto,
+          textoOriginal: String(msgAnt.texto || ''),
+        };
+        break;
+      }
+    }
+  }
+
   const clasificacion = clasificarIntencionConversacional({
     textoBruto: analisisNegacionTurno.textoSinNegaciones,
     vehiculoMensajeActual: vehiculoExplicitoEnTurno,
@@ -3431,13 +3458,20 @@ export async function ejecutarCascadaAgenteOmnicanal({
     tokensRepuesto: infoRepuestoActual.tokensRepuesto,
     resumenRepuesto: infoRepuestoActual.resumenRepuesto,
     tieneFoto: Boolean(fotoUrl),
-    sesion: { ...sesion, carritoCotizado: carritoActual },
+    sesion: {
+      ...sesion,
+      carritoCotizado: carritoActual,
+      repuestoPendienteContexto: repuestoPendienteSesionEfectivo,
+    },
   });
 
-  if ((resolvioConflictoAFavorNuevo || resolvioConflictoAFavorPrevio) && sesion.repuestoPendienteContexto?.resumenRepuesto) {
+  if (
+    (resolvioConflictoAFavorNuevo || resolvioConflictoAFavorPrevio) &&
+    repuestoPendienteSesionEfectivo?.resumenRepuesto
+  ) {
     clasificacion.tipo = 'BUSQUEDA_CATALOGO';
     clasificacion.usarRepuestoPendiente = true;
-    clasificacion.repuestoCombinado = sesion.repuestoPendienteContexto;
+    clasificacion.repuestoCombinado = repuestoPendienteSesionEfectivo;
   }
   // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
   if (
@@ -3572,7 +3606,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     let hechoBase = '';
     let accionTomadaConv = 'intencion_contextual_agente1';
     let pedidoActualizado = sesion.pedidoActivo || null;
-    let repuestoPendienteNuevo = sesion.repuestoPendienteContexto || null;
+    let repuestoPendienteNuevo = repuestoPendienteSesionEfectivo || null;
     let reiniciarVehiculo = false;
 
     if (clasificacion.tipo === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA') {
@@ -3834,6 +3868,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'SOLO_VEHICULO_SIN_REPUESTO',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
         lecturaImagenIa: lecturaFotoEfectiva,
@@ -3858,6 +3893,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'FOTO_SIN_REPUESTO_IDENTIFICADO',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
         lecturaImagenIa: lecturaFotoEfectiva,
@@ -3867,6 +3903,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'SALUDO_O_CONVERSACION_INICIAL',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
       });
@@ -5128,13 +5165,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion.comunaCliente = perfilCliente.comunaCliente;
   }
 
+  const esVehiculoIncompletoSinModelo = Boolean(
+    !vehiculo || (!vehiculo.modelo && !vehiculo.patente)
+  );
+  const esOpcionesPorModeloSinModeloEspecifico = Boolean(
+    vehiculo?.marca &&
+      vehiculo.marca !== 'MULTIMARCA' &&
+      !vehiculo?.modelo &&
+      !vehiculo?.patente &&
+      candidatosEncontradosGlobal.length >= 1 &&
+      subConsultas.length === 1
+  );
+
   // Agente 6: Evaluar si el cliente está sumando un repuesto adicional sobre un carrito previo
   const fusionAgente6 = fusionarPedidoAdicionalEnCarrito({
     textoCliente: textoBruto,
     carritoPrevio: carritoActual,
     nuevosCandidatos: candidatosEncontradosGlobal,
   });
-  if (candidatosEncontradosGlobal.length > 0 && !clasificacion.forzarEscalamientoSobreCotizado) {
+  if (
+    candidatosEncontradosGlobal.length > 0 &&
+    !clasificacion.forzarEscalamientoSobreCotizado &&
+    !esOpcionesPorModeloSinModeloEspecifico
+  ) {
     carritoActual = fusionAgente6.carritoConsolidado;
   }
 
@@ -5144,15 +5197,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
     respuestasVivas.length > 0
       ? `🔔 **Actualización en vivo de tu consulta anterior:** Confirmamos **${respuestasVivas[0].repuesto}** (\`${respuestasVivas[0].skuPublicoFrp}\`) a **$${respuestasVivas[0].precioVentaConIva.toLocaleString('es-CL')} IVA inc.**\n\n`
       : '';
-
-  const esOpcionesPorModeloSinModeloEspecifico = Boolean(
-    vehiculo?.marca &&
-      vehiculo.marca !== 'MULTIMARCA' &&
-      !vehiculo?.modelo &&
-      !vehiculo?.patente &&
-      candidatosEncontradosGlobal.length > 1 &&
-      subConsultas.length === 1
-  );
 
   // ─── RAMA A: COTIZACIÓN DIRECTA (ORQUESTADA CON AGENTES 2, 3 Y 6) ──────────
   if (accionTomada === 'cotizacion_directa') {
@@ -5609,13 +5653,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
     modalidadEntrega: sesion.modalidadEntrega || null,
     pedidoActivo: sesion.pedidoActivo || null,
     flujoCompra: estadoFlujoCompra,
-    repuestoPendienteContexto: esOpcionesPorModeloSinModeloEspecifico
-      ? {
-          tokensRepuesto: principalSub.tokensRepuesto,
-          resumenRepuesto: principalSub.resumenRepuesto,
-          textoOriginal: textoBusquedaEfectivo,
-        }
-      : null,
+    repuestoPendienteContexto:
+      esOpcionesPorModeloSinModeloEspecifico || esVehiculoIncompletoSinModelo
+        ? {
+            tokensRepuesto: principalSub.tokensRepuesto,
+            resumenRepuesto: principalSub.resumenRepuesto,
+            textoOriginal: textoBusquedaEfectivo,
+          }
+        : null,
     confirmacionMesaWspPendiente: confirmacionMesaWspPendienteNueva,
     escalamientosAbiertos,
     solicitudesWspAbiertas,

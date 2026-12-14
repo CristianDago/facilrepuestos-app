@@ -4295,7 +4295,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
           skuPublicoFrp: r.regla.skuPublicoFrp || '',
           nombreRepuesto: r.regla.nombreRepuesto || '',
           explicacionExperta: r.regla.explicacionExperta || '',
-          proveedorNombre: 'Bodega FácilRepuestos',
+          proveedorNombre: r.regla.proveedorNombre || '',
+          proveedorNombreCliente: 'Bodega FácilRepuestos',
           precioVentaFrp: Number(r.regla.precioVentaFrp || 0),
         });
       }
@@ -5247,7 +5248,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
           origen,
           nodoAilooId: item.nodoAilooId || null,
           proveedorId: item.proveedorId || null,
-          proveedorNombre: 'Bodega FácilRepuestos',
+          proveedorNombre:
+            item.proveedorNombre ||
+            item.proveedor ||
+            (item.nodoAilooId === 'soluparts'
+              ? 'Soluparts (Ailoo Enterprise)'
+              : 'Bodega Local FácilRepuestos'),
+          proveedorNombreCliente: 'Bodega FácilRepuestos',
           stock:
             item.nodoAilooId === 'soluparts' &&
             (item.stockSantiago !== undefined || item.stockRancagua !== undefined)

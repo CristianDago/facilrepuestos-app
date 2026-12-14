@@ -3957,12 +3957,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
       else if (habiaIzquierdo && !habiaDerecho) pideIzquierdo = true;
     }
 
+    const esConsultaGuardafangoOTapabarro =
+      !pideIzquierdo &&
+      !pideDerecho &&
+      sub.tokensRepuesto.some((t) => /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?)$/.test(t));
+    const mencionaPluralLadosEnOriginal =
+      !pideIzquierdo &&
+      !pideDerecho &&
+      /\b(DELANTER[OA]S|TRASER[OA]S|GUARDAFANGOS|GUARDABARROS|TAPABARROS|AMBOS|AMBAS|PAR)\b/i.test(
+        textoBrutoBase || sub.fragmentoOriginal || ''
+      );
     const pideAmbosLados = pideIzquierdo && pideDerecho;
     const pideParODos =
       pideAmbosLados ||
+      esConsultaGuardafangoOTapabarro ||
       (!pideIzquierdo &&
         !pideDerecho &&
         (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
+          (mencionaPluralLadosEnOriginal &&
+            sub.tokensRepuesto.some((t) =>
+              /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?|OPTICOS?|FAROLES?|FOCOS?|NEBLINEROS?|ESPEJOS?|MOLDURAS?|BISELES?|MARCOS?|AMORTIGUADORES?|BANDEJAS?)$/.test(
+                t
+              )
+            )) ||
           sub.tokensRepuesto.includes('MENSULA')));
 
     // Validador estricto del Agente 2 (aplicado tanto al catálogo local como a los SKUs sugeridos por el Co-Piloto de Luna):
@@ -4595,7 +4612,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         0,
         esSoloMarcaSinModelo
           ? 5
-          : pideParODos || (!pideIzquierdo && !pideDerecho && sub.tokensRepuesto.includes('TAPABARRO'))
+          : esConsultaGuardafangoOTapabarro
+          ? 4
+          : pideParODos
           ? 2
           : 1
       );
@@ -4794,9 +4813,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
         });
       }
 
-      // Si el cliente pidió explícitamente ambos lados ("izquierdo y derecho") y solo encontramos stock de uno de los dos lados,
-      // registrar el lado faltante en `subConsultasSinStock` para avisarle de inmediato del stock parcial y ofrecer buscar el otro lado.
-      if (pideAmbosLados) {
+      // Si el cliente pidió ambos lados ("izquierdo y derecho", guardafangos/tapabarros sin lado o plural "delanteros")
+      // y solo encontramos stock de uno de los dos lados, registrar el lado faltante en `subConsultasSinStock`
+      // para avisarle explícitamente que ese lado no tiene stock y ofrecer buscarlo con proveedores.
+      if (pideAmbosLados || esConsultaGuardafangoOTapabarro || pideParODos) {
         const hayIzqEncontrado = candidatosSub.some((c) =>
           /\b(IZQUIERDO|IZQUIERDA|LH)\b/i.test(String(c.item.nombre || ''))
         );
@@ -4810,13 +4830,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
           subConsultasSinStock.push({
             ...sub,
             tokensRepuesto: [...baseTokensSinLado, 'DERECHO'],
-            resumenRepuesto: `${baseTokensSinLado.join(' ')} DERECHO (RH)`.trim(),
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} LADO DERECHO (RH)`.trim(),
           });
         } else if (hayDerEncontrado && !hayIzqEncontrado) {
           subConsultasSinStock.push({
             ...sub,
             tokensRepuesto: [...baseTokensSinLado, 'IZQUIERDO'],
-            resumenRepuesto: `${baseTokensSinLado.join(' ')} IZQUIERDO (LH)`.trim(),
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} LADO IZQUIERDO (LH)`.trim(),
           });
         }
       }

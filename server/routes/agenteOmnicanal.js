@@ -3807,7 +3807,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   if (
     clasificacion.tipo === 'BUSQUEDA_CATALOGO' &&
     !clasificacion.forzarEscalamientoSobreCotizado &&
-    minutosInactivoActual >= 30
+    minutosInactivoActual >= 360
   ) {
     carritoActual = [];
   }

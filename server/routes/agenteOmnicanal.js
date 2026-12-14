@@ -1162,7 +1162,11 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bINYECTORES\b/gi, 'INYECTOR'],
     [/\bBOCO\b/gi, 'OPTICO FOCO'],
     [/\bMASAS?\s+(DELANTERAS?|TRASERAS?|RUEDAS?)\b/gi, 'MAZA $1'],
-    [/\bMASAS\b/gi, 'MAZAS'],
+    [/\bMASAS?\b/gi, 'MAZA'],
+    [/\bMAZAS\b/gi, 'MAZA'],
+    [/\bMOLDURAS\b/gi, 'MOLDURA'],
+    [/\bCUERPOS\b/gi, 'CUERPO'],
+    [/\bACELERACIONES\b/gi, 'ACELERACION'],
     [/\b(SOPORTE\s+DE\s+HUESO|HUESITO)\b/gi, 'SOPORTE MOTOR TRASERO'],
     [/\b(BULBO|VULVO)\s+(DE\s+)?TEMPERATURA\b/gi, 'SENSOR TEMPERATURA'],
     [/\bESTREMOS\b/gi, 'EXTREMO TERMINAL'],
@@ -4090,10 +4094,33 @@ export async function ejecutarCascadaAgenteOmnicanal({
       'PASADOR',
       'DAMPER',
       'DEPRESOR',
+      'CUERPO',
+      'ACELERACION',
+      'MASA',
     ];
+    const normalizarTokenPiezaSingular = (tok = '') => {
+      const u = String(tok || '').toUpperCase().trim();
+      if (u === 'MASA' || u === 'MASAS' || u === 'MAZAS') return 'MAZA';
+      if (u === 'PASTILLAS') return 'PASTILLAS';
+      if (u === 'PARABRISAS') return 'PARABRISAS';
+      if (u.endsWith('ES') && u.length > 4) return u.slice(0, -2);
+      if (u.endsWith('S') && u.length > 3) return u.slice(0, -1);
+      return u;
+    };
     const skuBuscadoExplicito =
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
-    const piezasClaveEnSub = sub.tokensRepuesto.filter((t) => PIEZAS_CLAVE_NOMBRE.includes(t));
+    const piezasClaveEnSub = Array.from(
+      new Set(
+        sub.tokensRepuesto
+          .map((t) => {
+            const sing = normalizarTokenPiezaSingular(t);
+            if (PIEZAS_CLAVE_NOMBRE.includes(t)) return t === 'MASA' ? 'MAZA' : t;
+            if (PIEZAS_CLAVE_NOMBRE.includes(sing)) return sing;
+            return null;
+          })
+          .filter(Boolean)
+      )
+    );
     const pideReversa = sub.tokensRepuesto.includes('REVERSA');
     let pideIzquierdo = sub.tokensRepuesto.some((t) => /^(IZQUIERD[OA]S?|LH|PILOTO|CONDUCTOR)$/.test(t));
     let pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));

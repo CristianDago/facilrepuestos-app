@@ -2908,6 +2908,47 @@ export async function ejecutarCascadaAgenteOmnicanal({
     esIntencionComprar(textoBruto) ||
     (esAfirmativoTurno && carritoActual.length > 0 && !pendMesaVigente);
   const nodosDespachoActivos = await obtenerNodosDespachoActivos(db);
+
+  // Punto 19: Si la sesión tiene un vehículo incompleto (solo marca sin modelo ni patente) y una pieza pendiente
+  // (ej. acaba de recibir las opciones por marca de JAC) y el cliente responde "ok" / afirmativo,
+  // responder preguntando el modelo exacto o indicando que puede comprar en el link de su modelo (nunca enviar a mesa de proveedores).
+  if (
+    modoForzado === 'auto' &&
+    esAfirmativoTurno &&
+    !pendMesaVigente &&
+    carritoActual.length === 0 &&
+    sesion.repuestoPendienteContexto?.resumenRepuesto &&
+    sesion.vehiculoContexto?.marca &&
+    sesion.vehiculoContexto.marca !== 'MULTIMARCA' &&
+    !sesion.vehiculoContexto?.modelo &&
+    !sesion.vehiculoContexto?.patente
+  ) {
+    const marcaIncompleta = sesion.vehiculoContexto.marca;
+    const resumenPend = sesion.repuestoPendienteContexto.resumenRepuesto;
+    return {
+      vehiculoDetectado: sesion.vehiculoContexto,
+      carritoCotizado: [],
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      flujoCompra: null,
+      repuestoPendienteContexto: sesion.repuestoPendienteContexto,
+      confirmacionMesaWspPendiente: null,
+      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+      respuestaTexto: `¡Perfecto! 🚗 Para confirmarte el link exacto de **${resumenPend}** compatible con tu **${marcaIncompleta}**, ¿me indicas qué **modelo y año** es tu vehículo (o la **patente**)? Si ya viste tu modelo en las opciones de arriba, puedes ingresar directo a su link de compra en **facilrepuestos.cl**.`,
+      trazaCascada: {
+        accionTomada: 'pregunta_modelo_vehiculo_incompleto',
+        intencionConversacional: 'PREGUNTA_MODELO_VEHICULO',
+        vehiculoDetectado: sesion.vehiculoContexto,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: [],
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
+  }
+
   if (modoForzado === 'auto' && pidioComprarAhora) {
     if (carritoActual.length === 0) {
       return {
@@ -4505,12 +4546,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
     const obtenerVariantesTokenPieza = (tok = '') => {
       const upperTok = String(tok || '').toUpperCase().trim();
-      const sing =
-        upperTok.endsWith('ES') && upperTok.length > 4
-          ? upperTok.slice(0, -2)
-          : upperTok.endsWith('S') && upperTok.length > 3
-          ? upperTok.slice(0, -1)
-          : upperTok;
+      const sing = normalizarTokenPiezaSingular(upperTok);
       return Array.from(
         new Set([
           upperTok,
@@ -4521,7 +4557,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ).filter(Boolean);
     };
 
-    const candidatosSub = itemsInventario
+    const evaluadosSub = itemsInventario
       .map((item) => {
         let scoreRepuesto = 0;
         let scoreVehiculo = 0;

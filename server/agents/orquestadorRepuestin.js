@@ -23,7 +23,10 @@ import {
   resolverRutaEscalamientoAgente2,
   esItemSoluparts,
 } from './agente2BuscadorErp.js';
-import { evaluarLogisticaYDespachoAgente3 } from './agente3LogisticaYProveedores.js';
+import {
+  evaluarLogisticaYDespachoAgente3,
+  esItemBateriaAutomotriz,
+} from './agente3LogisticaYProveedores.js';
 import { seleccionarTop3ProveedoresMesaWsp } from './agente4MesaYPublicadorTemporal.js';
 import { fusionarPedidoAdicionalEnCarrito } from './agente6PedidosAdicionales.js';
 
@@ -36,6 +39,7 @@ export {
   resolverRutaEscalamientoAgente2,
   esItemSoluparts,
   evaluarLogisticaYDespachoAgente3,
+  esItemBateriaAutomotriz,
   seleccionarTop3ProveedoresMesaWsp,
   fusionarPedidoAdicionalEnCarrito,
 };
@@ -93,24 +97,31 @@ export function redactarCotizacionOrquestada({
     itemsMostrar.some((c) => /\bTAPABARRO\b/i.test(String(c.nombre || ''))) &&
     itemsMostrar.some((c) => /\bGUARDAFANGO\b/i.test(String(c.nombre || '')));
 
+  const itemsBateriaMostrar = itemsMostrar.filter((c) => esItemBateriaAutomotriz(c));
+  const itemsNoBateriaMostrar = itemsMostrar.filter((c) => !esItemBateriaAutomotriz(c));
+  const soloBaterias = itemsBateriaMostrar.length > 0 && itemsNoBateriaMostrar.length === 0;
+  const bateriaConOtrosProductos =
+    itemsBateriaMostrar.length > 0 && itemsNoBateriaMostrar.length > 0;
+
   const bloqueCarroMultiple =
     itemsMostrar.length > 1 &&
     urlCarroUnificado &&
     !esOpcionesPorModeloSinModeloEspecifico &&
-    !esOpcionesTapabarroGuardafango
+    !esOpcionesTapabarroGuardafango &&
+    !bateriaConOtrosProductos
       ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${urlCarroUnificado}`
       : '';
 
   let bloqueEnvioReferencial = '';
-  if (comunaCliente && itemsMostrar.length > 0) {
+  if (comunaCliente && itemsNoBateriaMostrar.length > 0) {
     const evalLog = evaluarLogisticaYDespachoAgente3({
-      items: itemsMostrar,
+      items: itemsNoBateriaMostrar,
       comunaCliente,
     });
     const cotEnv = evalLog?.cotizacionDespacho;
     const costoEnv = Number(cotEnv?.costoDespachoConIva || 0);
     if (costoEnv > 0) {
-      const totalRepIva = itemsMostrar.reduce(
+      const totalRepIva = itemsNoBateriaMostrar.reduce(
         (acc, it) => acc + Number(it.precioVentaConIva || 0),
         0
       );
@@ -121,6 +132,10 @@ export function redactarCotizacionOrquestada({
         `\n\n🚚 **Valor referencial de despacho a ${comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} · Entrega estimada: **${cotEnv?.tiempoEstimado || '24 a 48 hrs hábiles'}**\n` +
         `• **Total estimado referencial con envío:** **~$${(totalRepIva + costoEnv).toLocaleString('es-CL')} IVA inc.**`;
     }
+  }
+  if (bateriaConOtrosProductos) {
+    bloqueEnvioReferencial +=
+      `\n\n⚠️ **Nota importante sobre la batería:** Las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (nunca por despacho); el resto de tus productos se despacha en un **pedido aparte**.`;
   }
 
   const pidioKitDePiezaCompleta = itemsMostrar.some(
@@ -162,6 +177,10 @@ export function redactarCotizacionOrquestada({
 
   const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
     ? `¿Para qué **modelo exacto y año** de **${marcaVehiculo || etiquetaVehiculo}** (o **patente**) la necesitas? Si ya identificaste tu modelo en la lista, puedes comprarla directo en su link para reservar tu unidad.`
+    : soloBaterias
+    ? `📍 **Importante:** Las **baterías están disponibles exclusivamente para retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (no realizamos despacho de baterías). Puedes reservar tu unidad directo en el link para coordinar tu retiro. ¿Tienes alguna duda sobre el repuesto?`
+    : bateriaConOtrosProductos
+    ? `Puedes reservar la **batería para retiro en La Florida (Enrique Olivares 224)** y comprar el resto de los productos en un **pedido aparte con despacho**. ¿Tienes alguna duda sobre los repuestos?`
     : `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (

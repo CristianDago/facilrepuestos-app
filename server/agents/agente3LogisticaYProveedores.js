@@ -48,6 +48,17 @@ export const REGLAS_OPERATIVAS_PROVEEDORES = {
   },
 };
 
+export function esItemBateriaAutomotriz(item = {}) {
+  const texto = `${item?.nombre || ''} ${item?.subConsultaResumen || ''} ${item?.categoria || ''} ${item?.subcategoria || ''}`
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return (
+    /\bBATERIAS?\b/.test(texto) &&
+    !/\b(SOPORTE|BORNE|CABLE|FUNDA|TAPA|CAJA)\s+(?:DE\s+)?BATERIAS?\b/.test(texto)
+  );
+}
+
 /**
  * Calcula las condiciones logísticas y de pago exactas para una lista de productos y la comuna del cliente.
  */
@@ -56,6 +67,21 @@ export function evaluarLogisticaYDespachoAgente3({
   comunaCliente = null,
 }) {
   const lista = Array.isArray(items) ? items : [];
+  const itemsBateria = lista.filter((it) => esItemBateriaAutomotriz(it));
+  const itemsNoBateria = lista.filter((it) => !esItemBateriaAutomotriz(it));
+
+  if (itemsBateria.length > 0 && itemsNoBateria.length === 0) {
+    return {
+      permitePagoPresencialLaFlorida: lista.every((it) => esItemStockPropioOlivares224(it)),
+      permiteRetiroLaFlorida: true,
+      permiteDespacho: false,
+      cotizacionDespacho: null,
+      resumenLogisticoParaCliente:
+        `📍 **Solo Retiro en La Florida (Baterías):** Por normativa de transporte, las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (no cuentan con despacho a domicilio ni a regiones).`,
+    };
+  }
+
+  const listaParaDespacho = itemsNoBateria.length > 0 ? itemsNoBateria : lista;
   const todosSonPropioOlivares =
     lista.length > 0 && lista.every((it) => esItemStockPropioOlivares224(it));
   const todosSonSolupartsOPropio =
@@ -65,7 +91,7 @@ export function evaluarLogisticaYDespachoAgente3({
 
   const cotizacionEnvio = cotizarDespachoAnticipado({
     direccionOComuna: comunaCliente || 'Santiago',
-    itemsCarrito: lista,
+    itemsCarrito: listaParaDespacho,
     modalidad: 'Despacho a domicilio',
   });
   const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito: lista });
@@ -87,6 +113,11 @@ export function evaluarLogisticaYDespachoAgente3({
     ? `🚚 **Valor referencial de despacho a ${cotizacionEnvio.comunaDetectada || comunaCliente} (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** **~$${costoDespachoIva.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotizacionEnvio.tiempoEstimado || '24 a 48 hrs'})`
     : `🚚 **Precios referenciales de despacho (Talla ${tallaCod} · ${dim.largo}×${dim.ancho}×${dim.alto} cm):** Santiago RM **${refNac?.santiagoRangoTexto || '$3.990 a $6.990 IVA inc.'}** · Zona Centro **${refNac?.zonaCentroTexto || '~$6.490 IVA inc.'}** · Zona Sur/Norte **${refNac?.zonaSurNorteTexto || '~$7.990 a $10.490 IVA inc.'}**. Dime tu **comuna o ciudad** para calcularte el valor referencial de tu zona`;
 
+  const notaBateriaPedidoAparte =
+    itemsBateria.length > 0
+      ? `\n⚠️ **Nota importante sobre la batería:** La **batería** tiene **únicamente retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (nunca despacho); el resto de tus productos se despacha en un **pedido aparte**.`
+      : '';
+
   if (todosSonPropioOlivares) {
     return {
       permitePagoPresencialLaFlorida: true,
@@ -94,7 +125,7 @@ export function evaluarLogisticaYDespachoAgente3({
       cotizacionDespacho: cotizacionEnvio,
       resumenLogisticoParaCliente:
         `📍 **Retiro y Pago en Tienda:** Disponible de inmediato en **Enrique Olivares 224, La Florida** (puedes pagar en mesón o en la web).\n` +
-        `${textoTarifaDespacho}.`,
+        `${textoTarifaDespacho}.${notaBateriaPedidoAparte}`,
     };
   }
 
@@ -111,7 +142,7 @@ export function evaluarLogisticaYDespachoAgente3({
       resumenLogisticoParaCliente:
         `${textoRetiroSoluparts}\n` +
         `${textoTarifaDespacho}.\n` +
-        `🛒 **Compra online:** Se adquiere directamente desde el link del producto en **facilrepuestos.cl** (el pago presencial en La Florida aplica solo para stock local propio).`,
+        `🛒 **Compra online:** Se adquiere directamente desde el link del producto en **facilrepuestos.cl** (el pago presencial en La Florida aplica solo para stock local propio).${notaBateriaPedidoAparte}`,
     };
   }
 
@@ -121,6 +152,6 @@ export function evaluarLogisticaYDespachoAgente3({
     cotizacionDespacho: cotizacionEnvio,
     resumenLogisticoParaCliente:
       `${textoTarifaDespacho}.\n` +
-      `🛒 **Modalidad de compra:** Este repuesto se gestiona con **despacho calculado según dimensión en Santiago y Chile** comprándolo desde el link del producto en **facilrepuestos.cl** (no aplica pago presencial en sucursal La Florida).`,
+      `🛒 **Modalidad de compra:** Este repuesto se gestiona con **despacho calculado según dimensión en Santiago y Chile** comprándolo desde el link del producto en **facilrepuestos.cl** (no aplica pago presencial en sucursal La Florida).${notaBateriaPedidoAparte}`,
   };
 }

@@ -63,6 +63,7 @@ import {
   seleccionarTop3ProveedoresMesaWsp,
   fusionarPedidoAdicionalEnCarrito,
   evaluarLogisticaYDespachoAgente3,
+  esItemBateriaAutomotriz,
   resolverRutaEscalamientoAgente2,
 } from '../agents/orquestadorRepuestin.js';
 import {
@@ -3025,13 +3026,20 @@ export async function ejecutarCascadaAgenteOmnicanal({
       };
     }
 
+    const itemsBateriaEntrega = carritoActual.filter((it) => esItemBateriaAutomotriz(it));
+    const itemsNoBateriaEntrega = carritoActual.filter((it) => !esItemBateriaAutomotriz(it));
+    const soloBateriasEntrega =
+      itemsBateriaEntrega.length > 0 && itemsNoBateriaEntrega.length === 0;
+    const bateriaConOtrosEntrega =
+      itemsBateriaEntrega.length > 0 && itemsNoBateriaEntrega.length > 0;
+
     const totalIva = carritoActual.reduce((acc, it) => acc + Number(it.precioVentaConIva || 0), 0);
     const ultItem = carritoActual[carritoActual.length - 1];
     const nombreLimpioUlt = formatearNombreProductoParaVehiculoCliente(ultItem?.nombre);
 
     const cotizacionRef = cotizarDespachoAnticipado({
       direccionOComuna: nombreComuna,
-      itemsCarrito: carritoActual,
+      itemsCarrito: itemsNoBateriaEntrega.length > 0 ? itemsNoBateriaEntrega : carritoActual,
       nodosActivos: nodosDespachoActivos,
       modalidad: 'Despacho a domicilio',
     });
@@ -3071,12 +3079,26 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
 
     let respuestaTexto = '';
-    if (modalidad === 'retiro_bodega') {
+    if (soloBateriasEntrega) {
+      respuestaTexto =
+        `📍 **Solo Retiro en La Florida (Baterías):** Por normativa de transporte, las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (no cuentan con despacho a domicilio ni a regiones).\n` +
+        `${promesaEntrega.textoRetiroCarrito}.\n` +
+        `👉 Reserva tu **${nombreLimpioUlt}** (\`${ultItem?.skuPublicoFrp}\` — **$${totalIva.toLocaleString('es-CL')} IVA inc.**) para retiro aquí: ${ultItem?.urlProductoWoo}`;
+    } else if (modalidad === 'retiro_bodega') {
       respuestaTexto =
         `📍 **Retiro en nuestra sucursal (Enrique Olivares 224, La Florida — $0 costo de envío):**\n` +
         `${promesaEntrega.textoRetiroCarrito}.\n` +
         `Al ingresar al link de tu **${nombreLimpioUlt}** (\`${ultItem?.skuPublicoFrp}\` — **$${totalIva.toLocaleString('es-CL')} IVA inc.**) podrás seleccionar retiro en tienda y finalizar tu compra directo en la web:\n` +
         `👉 ${ultItem?.urlProductoWoo}`;
+    } else if (bateriaConOtrosEntrega) {
+      const totalSinBateriaIva = itemsNoBateriaEntrega.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0),
+        0
+      );
+      respuestaTexto =
+        `⚠️ **Nota sobre la batería:** La **batería** se entrega **exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (nunca por despacho); el resto de tus productos se despacha en un **pedido aparte**.\n` +
+        `🚚 **Valor referencial de envío a ${nombreComuna} (resto del pedido):** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'}).\n` +
+        `• **Productos despachables:** $${totalSinBateriaIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **~$${(totalSinBateriaIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**`;
     } else {
       respuestaTexto =
         `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express).\n` +
@@ -3783,100 +3805,115 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `Nuestro horario en **Enrique Olivares 224, La Florida** es: **Lunes a Jueves** 9:30 a 18:00 hrs, **Viernes** 9:30 a 17:00 hrs y **Sábado** 9:30 a 14:00 hrs.`;
     } else if (clasificacion.tipo === 'CONSULTA_RETIRO_DESPACHO') {
       accionTomadaConv = 'consulta_retiro_despacho';
+      const itemsBateriaCons = carritoActual.filter((it) => esItemBateriaAutomotriz(it));
+      const itemsNoBateriaCons = carritoActual.filter((it) => !esItemBateriaAutomotriz(it));
       const prom = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
       });
-      const preguntaSiIncluyeEnvio =
-        /\b(INCLUIDO|INCLUYE|CON\s+ENV[IÍ]O|ENV[IÍ]O\s+APARTE|ENV[IÍ]O\s+GRATIS)\b/i.test(
-          textoBruto
-        ) && /\b(ENV[IÍ]O|DESPACHO)\b/i.test(textoBruto);
-      const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
-        textoBruto
-      );
-      if (preguntaSiIncluyeEnvio) {
-        const ultItemEnv = carritoActual[carritoActual.length - 1];
-        const totalRepuestosIva = carritoActual.reduce(
-          (acc, it) => acc + Number(it.precioVentaConIva || 0),
-          0
-        );
-        if (sesion.comunaCliente && carritoActual.length > 0) {
-          const cotRef = cotizarDespachoAnticipado({
-            direccionOComuna: sesion.comunaCliente,
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
-          hechoBase =
-            `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
-            `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
-            `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.\n` +
-            (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
-        } else {
-          hechoBase =
-            `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):\n` +
-            `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
-            `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
-            `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
-            `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
-        }
-      } else if (preguntaPorEnvio) {
-        if (sesion.comunaCliente && carritoActual.length > 0) {
-          const cotRef = cotizarDespachoAnticipado({
-            direccionOComuna: sesion.comunaCliente,
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
-          const rangoTxt = cotRef.rangoReferencialTexto
-            ? ` (rango referencial **${cotRef.rangoReferencialTexto}**)`
+      if (itemsBateriaCons.length > 0 && itemsNoBateriaCons.length === 0) {
+        const ultBat = itemsBateriaCons[itemsBateriaCons.length - 1];
+        hechoBase =
+          `📍 **Solo Retiro en La Florida (Baterías):** Por normativa de transporte, las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** y nunca por despacho.\n` +
+          `• **Horario de retiro:** ${prom.textoRetiroCarrito}.\n` +
+          (ultBat?.urlProductoWoo ? `👉 Reservar para retiro aquí: ${ultBat.urlProductoWoo}` : '');
+      } else {
+        const notaBatAparte =
+          itemsBateriaCons.length > 0
+            ? `\n⚠️ **Nota sobre la batería:** La **batería** tiene **solo retiro en Enrique Olivares 224, La Florida** (nunca despacho); el resto de tus productos se despacha en un **pedido aparte**.`
             : '';
-          const totalRepuestosIva = carritoActual.reduce(
+        const preguntaSiIncluyeEnvio =
+          /\b(INCLUIDO|INCLUYE|CON\s+ENV[IÍ]O|ENV[IÍ]O\s+APARTE|ENV[IÍ]O\s+GRATIS)\b/i.test(
+            textoBruto
+          ) && /\b(ENV[IÍ]O|DESPACHO)\b/i.test(textoBruto);
+        const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
+          textoBruto
+        );
+        const baseItemsEnvio = itemsNoBateriaCons.length > 0 ? itemsNoBateriaCons : carritoActual;
+        if (preguntaSiIncluyeEnvio) {
+          const ultItemEnv = baseItemsEnvio[baseItemsEnvio.length - 1];
+          const totalRepuestosIva = baseItemsEnvio.reduce(
             (acc, it) => acc + Number(it.precioVentaConIva || 0),
             0
           );
-          const ultItemEnv = carritoActual[carritoActual.length - 1];
-          hechoBase =
-            `🚚 **Valor referencial de envío a ${sesion.comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
-            `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
-            (ultItemEnv?.urlProductoWoo
-              ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
-              : '');
+          if (sesion.comunaCliente && baseItemsEnvio.length > 0) {
+            const cotRef = cotizarDespachoAnticipado({
+              direccionOComuna: sesion.comunaCliente,
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+            hechoBase =
+              `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
+              `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
+              `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.${notaBatAparte}\n` +
+              (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
+          } else {
+            hechoBase =
+              `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):${notaBatAparte}\n` +
+              `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
+              `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
+              `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
+              `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
+          }
+        } else if (preguntaPorEnvio) {
+          if (sesion.comunaCliente && baseItemsEnvio.length > 0) {
+            const cotRef = cotizarDespachoAnticipado({
+              direccionOComuna: sesion.comunaCliente,
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+            const rangoTxt = cotRef.rangoReferencialTexto
+              ? ` (rango referencial **${cotRef.rangoReferencialTexto}**)`
+              : '';
+            const totalRepuestosIva = baseItemsEnvio.reduce(
+              (acc, it) => acc + Number(it.precioVentaConIva || 0),
+              0
+            );
+            const ultItemEnv = baseItemsEnvio[baseItemsEnvio.length - 1];
+            hechoBase =
+              `🚚 **Valor referencial de envío a ${sesion.comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
+              `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**${notaBatAparte}\n` +
+              (ultItemEnv?.urlProductoWoo
+                ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
+                : '');
+          } else {
+            const cotRmRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Santiago Centro (RM)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const cotCentroRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Valparaíso (V Región)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const cotRegRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Concepción (VIII Región)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            hechoBase =
+              `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
+              `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
+              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
+              `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
+              (carritoActual.length > 0
+                ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.${notaBatAparte}\n\n`
+                : '\n') +
+              `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor referencial de tu comuna ahora mismo?`;
+          }
         } else {
-          const cotRmRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Santiago Centro (RM)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const cotCentroRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Valparaíso (V Región)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const cotRegRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Concepción (VIII Región)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
           hechoBase =
-            `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
-            `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
-            `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
-            `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
-            (carritoActual.length > 0
-              ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
-              : '\n') +
-            `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor referencial de tu comuna ahora mismo?`;
+            carritoActual.length > 0
+              ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}${notaBatAparte}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
+              : `${prom.resumenReglasCliente}`;
         }
-      } else {
-        hechoBase =
-          carritoActual.length > 0
-            ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
-            : `${prom.resumenReglasCliente}`;
       }
     } else if (clasificacion.tipo === 'CONSULTA_SUCURSAL') {
       accionTomadaConv = 'consulta_sucursal';

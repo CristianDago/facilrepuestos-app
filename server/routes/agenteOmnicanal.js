@@ -3608,27 +3608,46 @@ export async function ejecutarCascadaAgenteOmnicanal({
     analisisNegacionTurno.textoSinNegaciones,
     vehiculo
   );
-  let repuestoPendienteSesionEfectivo = sesion.repuestoPendienteContexto || null;
+  const ahoraReferenciaMs =
+    Number(sesion.ahoraReferenciaMs) ||
+    (sesion.ahoraReferenciaIso ? Date.parse(sesion.ahoraReferenciaIso) : 0) ||
+    Date.now();
+  let repuestoPendienteSesionEfectivo =
+    minutosInactivoActual <= 30 ? sesion.repuestoPendienteContexto || null : null;
   if (
     !repuestoPendienteSesionEfectivo?.resumenRepuesto &&
+    minutosInactivoActual <= 30 &&
     carritoActual.length === 0 &&
     Array.isArray(sesion?.mensajes) &&
     sesion.mensajes.length > 0
   ) {
-    const ultimosClientes = sesion.mensajes
-      .filter((m) => m.autor === 'cliente' && m.texto && !/^\[Foto\b/i.test(String(m.texto).trim()))
-      .slice(-4)
-      .reverse();
-    for (const msgAnt of ultimosClientes) {
-      const infoAnt = extraerRepuestoYCategoria(String(msgAnt.texto || ''), vehiculo);
+    for (let idxMsg = sesion.mensajes.length - 1; idxMsg >= 0; idxMsg--) {
+      const mAnt = sesion.mensajes[idxMsg];
+      if (!mAnt) continue;
+      // Si hubo una cotización (candidatosInventario no vacío) entre ese mensaje y el turno actual, detener búsqueda
+      if (
+        (mAnt.autor === 'agente_ia' || mAnt.rol === 'agente') &&
+        Array.isArray(mAnt.trazaCascada?.candidatosInventario) &&
+        mAnt.trazaCascada.candidatosInventario.length > 0
+      ) {
+        break;
+      }
+      if (mAnt.autor !== 'cliente' || !mAnt.texto || /^\[Foto\b/i.test(String(mAnt.texto).trim())) {
+        continue;
+      }
+      const tsMsg = Date.parse(mAnt.creadoEn || '') || 0;
+      if (tsMsg > 0 && ahoraReferenciaMs - tsMsg > 30 * 60 * 1000) {
+        break;
+      }
+      const infoAnt = extraerRepuestoYCategoria(String(mAnt.texto || ''), vehiculo);
       if (
         infoAnt.tokensRepuesto.length > 0 &&
-        contieneRepuestoRealOCodigo(String(msgAnt.texto || ''), infoAnt.tokensRepuesto)
+        contieneRepuestoRealOCodigo(String(mAnt.texto || ''), infoAnt.tokensRepuesto)
       ) {
         repuestoPendienteSesionEfectivo = {
           tokensRepuesto: infoAnt.tokensRepuesto,
           resumenRepuesto: infoAnt.resumenRepuesto,
-          textoOriginal: String(msgAnt.texto || ''),
+          textoOriginal: String(mAnt.texto || ''),
         };
         break;
       }
@@ -3747,7 +3766,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   if (
     clasificacion.tipo === 'BUSQUEDA_CATALOGO' &&
     !clasificacion.forzarEscalamientoSobreCotizado &&
-    minutosInactivoActual >= 360
+    minutosInactivoActual >= 30
   ) {
     carritoActual = [];
   }

@@ -50,6 +50,7 @@ import {
   clasificarIntencionConversacional,
   contieneRepuestoRealOCodigo,
   esCambioDeVehiculoRespectoASesion,
+  obtenerPiezaBaseActivaEnSesion,
   entenderTurnoClienteConGeminiAgente1,
   redactarRespuestaConGeminiLuna,
 } from '../services/lunaConversacional.js';
@@ -1585,17 +1586,25 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
     .split(/[\s-]+/)[0] || '';
 
   // Si ya había un modelo resuelto en sesión:
-  // 1) "TRUCK", "VAN", "CARGO", "MIDI" o similares no pueden reemplazar un modelo ya resuelto ni borrar el año.
-  // 2) Si el mensaje menciona otro modelo distinto para el mismo vehículo sin una patente nueva, conservar el modelo previo y marcar el conflicto.
+  // 1) "TRUCK", "VAN", "CARGO", etc. solo se ignoran cuando la marca del turno es la misma de la sesión o no se menciona marca.
+  //    Si el cliente menciona explícitamente una marca distinta (ej. "ahora busco para mi DFSK Truck"), TRUCK sí se usa como modelo del nuevo auto.
+  // 2) Si el mensaje menciona otro modelo no genérico distinto del modelo previo sin patente nueva (y no es un cambio explícito de auto con pieza nueva),
+  //    conservar el modelo previo y marcar el conflicto para preguntar al cliente.
+  const marcaPrevUpper = String(vehiculoActual?.marca || '').trim().toUpperCase();
+  const esMismaMarcaOSinMarca =
+    !marca || !marcaPrevUpper || marcaPrevUpper === 'MULTIMARCA' || marca === marcaPrevUpper;
+
   if (modeloBasePrevio && modeloBaseNuevo && !patenteDetectada) {
-    if (MODELOS_CARROCERIA_GENERICOS.has(modeloBaseNuevo)) {
+    if (MODELOS_CARROCERIA_GENERICOS.has(modeloBaseNuevo) && esMismaMarcaOSinMarca) {
       modelo = vehiculoActual.modelo;
     } else if (
-      modeloBaseNuevo !== modeloBasePrevio &&
-      (!marca || !vehiculoActual?.marca || marca === vehiculoActual.marca)
+      !MODELOS_CARROCERIA_GENERICOS.has(modeloBaseNuevo) &&
+      modeloBaseNuevo !== modeloBasePrevio
     ) {
       conflictoModeloDetectado = {
+        marca: marca || vehiculoActual.marca,
         modeloPrevio: vehiculoActual.modelo,
+        anioPrevio: vehiculoActual.anio || null,
         modeloMencionado: modelo,
       };
       modelo = vehiculoActual.modelo;
@@ -3074,40 +3083,132 @@ export async function ejecutarCascadaAgenteOmnicanal({
     .trim()
     .toUpperCase()
     .split(/[\s-]+/)[0] || '';
+  const marcaExpUpper = String(vehiculoExplicitoEnTurno?.marca || '').trim().toUpperCase();
+  const marcaSesUpper = String(sesion.vehiculoContexto?.marca || '').trim().toUpperCase();
+  const marcaExplicitaEnTexto = MARCAS_CONOCIDAS.some((m) =>
+    new RegExp(`\\b${m}\\b`, 'i').test(
+      normalizarTextoAutomotriz(textoCombinado)
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    )
+  );
+  const esMismaMarcaOSinMarcaExplicita =
+    !marcaExplicitaEnTexto ||
+    !marcaExpUpper ||
+    marcaExpUpper === 'MULTIMARCA' ||
+    !marcaSesUpper ||
+    marcaSesUpper === 'MULTIMARCA' ||
+    marcaExpUpper === marcaSesUpper;
+
+  // "TRUCK", "VAN", "CARGO", etc. solo se ignoran cuando la marca del turno es la misma de la sesión o no se menciona marca.
+  // Si el cliente menciona explícitamente otra marca (ej. sesión FOTON MIDI, mensaje "ahora busco para mi DFSK Truck"), es un cambio de vehículo normal.
   const esGenericoSobreModeloPrevio =
     Boolean(modSesBase) &&
     Boolean(modExpBase) &&
     MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(modExpBase) &&
+    esMismaMarcaOSinMarcaExplicita &&
     !vehiculoExplicitoEnTurno?.patente;
 
-  const cambioDeVehiculoDetectado = esGenericoSobreModeloPrevio
+  // Resolución de una pregunta de conflicto pendiente del turno inmediatamente anterior ("El Changan" vs "El Foton")
+  const ultimoMsgAgenteConf = Array.isArray(sesion.mensajes)
+    ? [...sesion.mensajes].reverse().find((m) => m.autor === 'agente_ia' || m.rol === 'agente')
+    : null;
+  const conflictoPrevioActivo =
+    sesion.vehiculoContexto?.conflictoModelo ||
+    (ultimoMsgAgenteConf?.trazaCascada?.accionTomada === 'confirmacion_conflicto_modelo'
+      ? ultimoMsgAgenteConf.trazaCascada.conflictoModelo || null
+      : null);
+
+  let resolvioConflictoAFavorNuevo = false;
+  let resolvioConflictoAFavorPrevio = false;
+  if (conflictoPrevioActivo) {
+    const upperRespConf = normalizarTextoAutomotriz(textoCombinado)
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const mNuevo = String(conflictoPrevioActivo.marcaMencionada || '').toUpperCase();
+    const modNuevo = String(conflictoPrevioActivo.modeloMencionado || '').toUpperCase();
+    const mPrev = String(conflictoPrevioActivo.marcaPrevia || '').toUpperCase();
+    const modPrev = String(conflictoPrevioActivo.modeloPrevio || '').toUpperCase();
+    const nombraNuevo =
+      (mNuevo && new RegExp(`\\b${mNuevo}\\b`).test(upperRespConf)) ||
+      (modNuevo && new RegExp(`\\b${modNuevo}\\b`).test(upperRespConf));
+    const nombraPrevio =
+      (mPrev && new RegExp(`\\b${mPrev}\\b`).test(upperRespConf)) ||
+      (modPrev && new RegExp(`\\b${modPrev}\\b`).test(upperRespConf));
+    if (nombraNuevo && !nombraPrevio) {
+      resolvioConflictoAFavorNuevo = true;
+    } else if (nombraPrevio && !nombraNuevo) {
+      resolvioConflictoAFavorPrevio = true;
+    }
+  }
+
+  const infoRepuestoPreliminarTurno = extraerRepuestoYCategoria(textoCombinado, vehiculoExplicitoEnTurno);
+  const tienePiezaNuevaEnMensajeActual = contieneRepuestoRealOCodigo(
+    textoCombinado,
+    infoRepuestoPreliminarTurno.tokensRepuesto
+  );
+  const pideCambioVehiculoConNuevaBusqueda =
+    /\b(AHORA\s+BUSCO|AHORA\s+NECESITO|TAMBIEN\s+BUSCO|PARA\s+OTRO\s+AUTO|PARA\s+MI\s+OTR[OA])\b/i.test(
+      textoCombinado
+    );
+
+  const cambioDeVehiculoDetectado = resolvioConflictoAFavorPrevio
     ? false
-    : esCambioDeVehiculoRespectoASesion(
-        vehiculoExplicitoEnTurno,
-        sesion.vehiculoContexto || null
-      );
+    : resolvioConflictoAFavorNuevo
+      ? true
+      : esGenericoSobreModeloPrevio
+        ? false
+        : esCambioDeVehiculoRespectoASesion(
+            vehiculoExplicitoEnTurno,
+            sesion.vehiculoContexto || null
+          );
+
   let conflictoModeloPendientePregunta = null;
-  // Si el cliente menciona otro modelo (no genérico) sin patente cuando ya había un modelo de la misma marca en sesión,
-  // conservar el modelo previo y el año, y preguntar al cliente para confirmar si cambió de modelo.
+  // Si ya había un modelo resuelto en sesión y el cliente nombra otro modelo sin patente,
+  // sin estar resolviendo el conflicto y sin estar pidiendo directamente una pieza nueva con marca explícita ("ahora busco guardafango para mi DFSK Truck"),
+  // conservar el modelo previo + el año y preguntar al cliente antes de reemplazarlo.
   if (
     cambioDeVehiculoDetectado &&
+    !resolvioConflictoAFavorNuevo &&
+    !resolvioConflictoAFavorPrevio &&
     sesion.vehiculoContexto?.modelo &&
     vehiculoExplicitoEnTurno?.modelo &&
     !vehiculoExplicitoEnTurno?.patente &&
-    (!vehiculoExplicitoEnTurno.marca ||
-      !sesion.vehiculoContexto.marca ||
-      vehiculoExplicitoEnTurno.marca === sesion.vehiculoContexto.marca)
+    !(
+      !esMismaMarcaOSinMarcaExplicita &&
+      (MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(modExpBase) ||
+        tienePiezaNuevaEnMensajeActual ||
+        pideCambioVehiculoConNuevaBusqueda)
+    )
   ) {
     conflictoModeloPendientePregunta = {
-      marca: sesion.vehiculoContexto.marca,
+      marcaPrevia: sesion.vehiculoContexto.marca,
       modeloPrevio: sesion.vehiculoContexto.modelo,
       anioPrevio: sesion.vehiculoContexto.anio || null,
+      marcaMencionada: vehiculoExplicitoEnTurno.marca || sesion.vehiculoContexto.marca,
       modeloMencionado: vehiculoExplicitoEnTurno.modelo,
     };
   }
-  // Si el cliente cambió a un auto distinto (patente nueva o marca distinta),
-  // limpiar el carrito cotizado del auto anterior, pero rescatar el repuesto que estaba buscando si venía de un turno sin stock
+  // Si el cliente cambió a un auto distinto (y no quedó frenado en pregunta de conflicto),
+  // limpiar el carrito cotizado del auto anterior, pero rescatar el repuesto que estaba buscando (de repuestoPendienteContexto, confirmacionMesaWspPendiente o carrito previo)
   if (cambioDeVehiculoDetectado && !conflictoModeloPendientePregunta) {
+    const piezaActivaRescate = obtenerPiezaBaseActivaEnSesion(sesion);
+    const ultItemCarroPrev =
+      Array.isArray(sesion.carritoCotizado) && sesion.carritoCotizado.length > 0
+        ? sesion.carritoCotizado[sesion.carritoCotizado.length - 1]
+        : null;
+    const resumenItemCarroPrev = ultItemCarroPrev
+      ? String(ultItemCarroPrev.subConsultaResumen || '')
+          .trim() ||
+        String(ultItemCarroPrev.nombre || '')
+          .toUpperCase()
+          .split(/\s+PARA\s+/)[0]
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
     const repuestoRescatadoDePendiente =
       sesion.repuestoPendienteContexto ||
       (sesion.confirmacionMesaWspPendiente?.resumenFaltantes
@@ -3118,7 +3219,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
             resumenRepuesto: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
             textoOriginal: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
           }
-        : null);
+        : resumenItemCarroPrev
+          ? {
+              tokensRepuesto: resumenItemCarroPrev.split(/\s+/).filter(Boolean),
+              resumenRepuesto: resumenItemCarroPrev,
+              textoOriginal: resumenItemCarroPrev,
+            }
+          : piezaActivaRescate
+            ? {
+                tokensRepuesto: [piezaActivaRescate],
+                resumenRepuesto: piezaActivaRescate,
+                textoOriginal: piezaActivaRescate,
+              }
+            : null);
     carritoActual = [];
     sesion = {
       ...sesion,
@@ -3127,21 +3240,36 @@ export async function ejecutarCascadaAgenteOmnicanal({
       confirmacionMesaWspPendiente: null,
     };
   }
-  let vehiculo =
-    vehiculoFotoEfectivo ||
-    (await resolverVehiculoOmnicanal({
-      patenteInput: patenteFotoEfectiva,
-      textoMensaje: textoCombinado,
-      vehiculoActual:
-        cambioDeVehiculoDetectado && !conflictoModeloPendientePregunta
-          ? null
-          : sesion.vehiculoContexto || null,
-    }));
+  let vehiculo = resolvioConflictoAFavorPrevio
+    ? {
+        ...(sesion.vehiculoContexto || {}),
+        conflictoModelo: undefined,
+      }
+    : resolvioConflictoAFavorNuevo && conflictoPrevioActivo
+      ? {
+          patente: '',
+          marca: conflictoPrevioActivo.marcaMencionada || vehiculoExplicitoEnTurno?.marca || 'MULTIMARCA',
+          modelo: conflictoPrevioActivo.modeloMencionado || vehiculoExplicitoEnTurno?.modelo || '',
+          anio: vehiculoExplicitoEnTurno?.anio || null,
+          motor: vehiculoExplicitoEnTurno?.motor || '',
+          vin: '',
+          fuente: 'inferido_mensaje',
+        }
+      : vehiculoFotoEfectivo ||
+        (await resolverVehiculoOmnicanal({
+          patenteInput: patenteFotoEfectiva,
+          textoMensaje: textoCombinado,
+          vehiculoActual:
+            cambioDeVehiculoDetectado && !conflictoModeloPendientePregunta
+              ? null
+              : sesion.vehiculoContexto || null,
+        }));
 
   // Si ya había un vehículo en sesión y el cliente envía padrón o menciona año/motor/VIN sin cambiar de auto,
   // enriquecer el vehículo en sesión con los nuevos datos extraídos sin reemplazar un modelo ya resuelto ni borrar el año
   if (
     (!cambioDeVehiculoDetectado || conflictoModeloPendientePregunta) &&
+    !resolvioConflictoAFavorPrevio &&
     sesion.vehiculoContexto &&
     (vehiculoFotoEfectivo || vehiculoExplicitoEnTurno)
   ) {
@@ -3151,19 +3279,22 @@ export async function ejecutarCascadaAgenteOmnicanal({
     const baseModBase = String(baseV.modelo || '').trim().toUpperCase().split(/[\s-]+/)[0] || '';
     const conservarModeloBase =
       Boolean(baseV.modelo) &&
-      (MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(extraModBase) ||
+      ((MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(extraModBase) && esMismaMarcaOSinMarcaExplicita) ||
         Boolean(conflictoModeloPendientePregunta) ||
         (baseModBase && extraModBase && baseModBase !== extraModBase && !extraV.patente));
     vehiculo = {
       ...baseV,
       ...extraV,
-      marca: baseV.marca && baseV.marca !== 'MULTIMARCA' ? baseV.marca : extraV.marca || baseV.marca,
+      marca:
+        conservarModeloBase && baseV.marca && baseV.marca !== 'MULTIMARCA'
+          ? baseV.marca
+          : extraV.marca || baseV.marca,
       modelo: conservarModeloBase
         ? baseV.modelo
         : extraV.modelo && String(extraV.modelo).length >= String(baseV.modelo || '').length
           ? extraV.modelo
           : baseV.modelo || extraV.modelo,
-      anio: extraV.anio || baseV.anio || null,
+      anio: conservarModeloBase ? baseV.anio || extraV.anio || null : extraV.anio || baseV.anio || null,
       motor: extraV.motor || baseV.motor || null,
       vin: extraV.vin || baseV.vin || null,
       patente: extraV.patente || baseV.patente || null,
@@ -3205,20 +3336,41 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
   }
 
-  // Si hubo conflicto de modelo en la misma marca (ej. tenía un modelo ya resuelto y nombró otro sin patente),
+  // Si hubo conflicto de modelo (ej. tenía un vehículo ya resuelto y nombró otro modelo sin patente),
   // conservar el modelo previo y el año, y preguntar al cliente antes de reemplazarlo.
   if (conflictoModeloPendientePregunta && modoForzado === 'auto') {
     const infoRepConf = extraerRepuestoYCategoria(textoCombinado, vehiculo);
+    const ultItemCarroConf =
+      Array.isArray(carritoActual) && carritoActual.length > 0
+        ? carritoActual[carritoActual.length - 1]
+        : null;
+    const resumenItemCarroConf = ultItemCarroConf
+      ? String(ultItemCarroConf.subConsultaResumen || '').trim() ||
+        String(ultItemCarroConf.nombre || '')
+          .toUpperCase()
+          .split(/\s+PARA\s+/)[0]
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
     const repuestoPendienteConf =
-      infoRepConf.tokensRepuesto.length > 0
+      infoRepConf.tokensRepuesto.length > 0 &&
+      contieneRepuestoRealOCodigo(textoCombinado, infoRepConf.tokensRepuesto)
         ? {
             tokensRepuesto: infoRepConf.tokensRepuesto,
             resumenRepuesto: infoRepConf.resumenRepuesto,
             textoOriginal: textoBruto,
           }
-        : sesion.repuestoPendienteContexto || null;
+        : sesion.repuestoPendienteContexto ||
+          (resumenItemCarroConf
+            ? {
+                tokensRepuesto: resumenItemCarroConf.split(/\s+/).filter(Boolean),
+                resumenRepuesto: resumenItemCarroConf,
+                textoOriginal: resumenItemCarroConf,
+              }
+            : null);
     const etiquetaPrev = [
-      conflictoModeloPendientePregunta.marca,
+      conflictoModeloPendientePregunta.marcaPrevia || conflictoModeloPendientePregunta.marca,
       conflictoModeloPendientePregunta.modeloPrevio,
       conflictoModeloPendientePregunta.anioPrevio
         ? `(${conflictoModeloPendientePregunta.anioPrevio})`
@@ -3227,7 +3379,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       .filter(Boolean)
       .join(' ');
     const etiquetaNuevo = [
-      conflictoModeloPendientePregunta.marca,
+      conflictoModeloPendientePregunta.marcaMencionada || conflictoModeloPendientePregunta.marca,
       conflictoModeloPendientePregunta.modeloMencionado,
     ]
       .filter(Boolean)
@@ -3249,6 +3401,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         accionTomada: 'confirmacion_conflicto_modelo',
         intencionConversacional: 'CONFLICTO_MODELO_VEHICULO',
         vehiculoDetectado: vehiculo,
+        conflictoModelo: conflictoModeloPendientePregunta,
         reglasConocimientoAplicadas: [],
         candidatosInventario: [],
         escalamientoCreado: null,
@@ -3277,7 +3430,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion: { ...sesion, carritoCotizado: carritoActual },
   });
 
-  // Si la oración del cliente es conversacional o correctiva (3+ palabras), consultar en paralelo al motor NLU Gemini 2.5 Flash del Agente 1
+  if ((resolvioConflictoAFavorNuevo || resolvioConflictoAFavorPrevio) && sesion.repuestoPendienteContexto?.resumenRepuesto) {
+    clasificacion.tipo = 'BUSQUEDA_CATALOGO';
+    clasificacion.usarRepuestoPendiente = true;
+    clasificacion.repuestoCombinado = sesion.repuestoPendienteContexto;
+  }
   // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
   if (
     modoForzado === 'auto' &&
@@ -3957,23 +4114,30 @@ export async function ejecutarCascadaAgenteOmnicanal({
       else if (habiaIzquierdo && !habiaDerecho) pideIzquierdo = true;
     }
 
-    const esConsultaGuardafangoOTapabarro =
-      !pideIzquierdo &&
-      !pideDerecho &&
-      sub.tokensRepuesto.some((t) => /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?)$/.test(t));
+    const mencionaDosDePiezaEnOriginal =
+      /(?:^|[^\d.])2\s+(?:JUEGOS?|PARES?|UNIDADES?|TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?|OPTICOS?|FAROLES?|FOCOS?|NEBLINEROS?|ESPEJOS?|MOLDURAS?|BISELES?|MARCOS?|AMORTIGUADORES?|BANDEJAS?|MENSULAS?|DISCOS?|MAZAS?|RODAMIENTOS?)\b/i.test(
+        textoBrutoBase || sub.fragmentoOriginal || ''
+      );
     const mencionaPluralLadosEnOriginal =
       !pideIzquierdo &&
       !pideDerecho &&
-      /\b(DELANTER[OA]S|TRASER[OA]S|GUARDAFANGOS|GUARDABARROS|TAPABARROS|AMBOS|AMBAS|PAR)\b/i.test(
-        textoBrutoBase || sub.fragmentoOriginal || ''
-      );
+      (mencionaDosDePiezaEnOriginal ||
+        /\b(DELANTER[OA]S|TRASER[OA]S|GUARDAFANGOS|GUARDABARROS|TAPABARROS|AMBOS|AMBAS|PAR)\b/i.test(
+          textoBrutoBase || sub.fragmentoOriginal || ''
+        ));
+    const esConsultaGuardafangoOTapabarro =
+      !pideIzquierdo &&
+      !pideDerecho &&
+      mencionaPluralLadosEnOriginal &&
+      sub.tokensRepuesto.some((t) => /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?)$/.test(t));
     const pideAmbosLados = pideIzquierdo && pideDerecho;
     const pideParODos =
       pideAmbosLados ||
       esConsultaGuardafangoOTapabarro ||
       (!pideIzquierdo &&
         !pideDerecho &&
-        (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
+        (mencionaDosDePiezaEnOriginal ||
+          /\b(DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
           (mencionaPluralLadosEnOriginal &&
             sub.tokensRepuesto.some((t) =>
               /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?|OPTICOS?|FAROLES?|FOCOS?|NEBLINEROS?|ESPEJOS?|MOLDURAS?|BISELES?|MARCOS?|AMORTIGUADORES?|BANDEJAS?)$/.test(
@@ -4062,6 +4226,22 @@ export async function ejecutarCascadaAgenteOmnicanal({
         if (reglaCab.cabezas.includes(cabezaProducto)) {
           const clienteLaPidio = sub.tokensRepuesto.some((t) => reglaCab.requiereAlguno.includes(t));
           if (!clienteLaPidio) return false;
+        }
+      }
+
+      // Regla B.3: Si el cliente pide un componente específico (ej. "piola de embrague", "bomba de freno", "disco de freno", "sensor de cigüeñal"),
+      // el ítem del catálogo NO puede tener como cabeza el sustantivo del subsistema ("KIT EMBRAGUE", "FRENO", "CIGUEÑAL") sin ser el componente pedido.
+      const COMPONENTES_EXIGEN_CABEZA = [
+        { pedido: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'], cabezasValidas: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'] },
+        { pedido: ['BOMBA', 'BOMBAS', 'BOMBIN', 'CILINDRO'], cabezasValidas: ['BOMBA', 'BOMBAS', 'BOMBIN', 'CILINDRO'] },
+        { pedido: ['PASTILLA', 'PASTILLAS'], cabezasValidas: ['PASTILLA', 'PASTILLAS'] },
+        { pedido: ['HORQUILLA', 'HORQUILLAS'], cabezasValidas: ['HORQUILLA', 'HORQUILLAS'] },
+        { pedido: ['RODAMIENTO', 'RODAMIENTOS'], cabezasValidas: ['RODAMIENTO', 'RODAMIENTOS', 'MAZA', 'MAZAS'] },
+        { pedido: ['SENSOR', 'SENSORES', 'BULBO', 'SONDA'], cabezasValidas: ['SENSOR', 'SENSORES', 'BULBO', 'SONDA', 'FLUJOMETRO'] },
+      ];
+      for (const comp of COMPONENTES_EXIGEN_CABEZA) {
+        if (sub.tokensRepuesto.some((t) => comp.pedido.includes(t))) {
+          if (!comp.cabezasValidas.includes(cabezaProducto)) return false;
         }
       }
 

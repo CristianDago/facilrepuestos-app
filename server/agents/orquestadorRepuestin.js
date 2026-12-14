@@ -62,13 +62,26 @@ export function redactarCotizacionOrquestada({
   comunaCliente = null,
   esOpcionesPorModeloSinModeloEspecifico = false,
   marcaVehiculo = '',
+  motorVehiculo = '',
 }) {
   const clasificacion = clasificarCandidatosErpPorReglaOrigen(carritoConsolidado);
   const itemsMostrar = esPedidoAdicional ? clasificacion.candidatos : candidatosNuevos;
 
+  const esVariantesMismaPieza =
+    !esPedidoAdicional &&
+    !esOpcionesPorModeloSinModeloEspecifico &&
+    itemsMostrar.length > 1 &&
+    new Set(itemsMostrar.map((c) => c.subConsultaResumen || '')).size === 1;
+  const difierenPorMotorAplicacion =
+    esVariantesMismaPieza &&
+    itemsMostrar.some((c) => /\b[123]\.\d(?:T|L)?\b/i.test(String(c.nombre || '')));
+
   const lineasProductos = itemsMostrar.map((c) => {
     const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre, {
-      incluirAplicacionMarca: esOpcionesPorModeloSinModeloEspecifico ? marcaVehiculo || true : false,
+      incluirAplicacionMarca:
+        esOpcionesPorModeloSinModeloEspecifico || esVariantesMismaPieza
+          ? marcaVehiculo || true
+          : false,
     });
     const stockReal = Math.max(1, Number(c.stock || 1));
     const stockStgo =
@@ -108,6 +121,7 @@ export function redactarCotizacionOrquestada({
     urlCarroUnificado &&
     !esOpcionesPorModeloSinModeloEspecifico &&
     !esOpcionesTapabarroGuardafango &&
+    !esVariantesMismaPieza &&
     !bateriaConOtrosProductos
       ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${urlCarroUnificado}`
       : '';
@@ -181,6 +195,10 @@ export function redactarCotizacionOrquestada({
     ? `📍 **Importante:** Las **baterías están disponibles exclusivamente para retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (no realizamos despacho de baterías). Puedes reservar tu unidad directo en el link para coordinar tu retiro. ¿Tienes alguna duda sobre el repuesto?`
     : bateriaConOtrosProductos
     ? `Puedes reservar la **batería para retiro en La Florida (Enrique Olivares 224)** y comprar el resto de los productos en un **pedido aparte con despacho**. ¿Tienes alguna duda sobre los repuestos?`
+    : esVariantesMismaPieza && !motorVehiculo && difierenPorMotorAplicacion
+    ? `Tenemos disponibles estas **${itemsMostrar.length} variantes** según versión/motor. ¿Qué **cilindrada de motor** tiene tu **${etiquetaVehiculo}** (o cuál de las variantes necesitas)? Si ya identificaste la tuya, puedes comprarla directo en su link.`
+    : esVariantesMismaPieza
+    ? `Tenemos disponibles estas **${itemsMostrar.length} variantes** para tu **${etiquetaVehiculo}**. ¿Cuál de las opciones necesitas? Puedes comprar la que corresponda directo en su link para reservar tu unidad.`
     : `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (

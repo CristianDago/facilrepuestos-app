@@ -4952,16 +4952,45 @@ export async function ejecutarCascadaAgenteOmnicanal({
         scoreTotal: c.scoreTotal,
       }));
 
-    const candidatosSub = filtradosSub.slice(
-      0,
-      esSoloMarcaSinModelo
-        ? 5
-        : esConsultaGuardafangoOTapabarro
-        ? 4
-        : pideParODos
-        ? 2
-        : 1
-    );
+    const tieneDiferenciaVarianteEnEmpate = (listaEmpatados = []) => {
+      if (listaEmpatados.length < 2) return false;
+      const patronVariante =
+        /\b(SIMPLE|COMPLETA|COMPLETO|OLD|NEW|[123]\.\d(?:T|L)?|\d{2,4}\s*(?:MM|CM|DIENTES|PINES|ESTRIAS|PERNOS)|CON\s+ABS|SIN\s+ABS|MECANIC[OA]|HIDRAULIC[OA]|ELECTRIC[OA]|MANUAL)\b/gi;
+      const firmas = new Set(
+        listaEmpatados.map((c) => {
+          const nom = String(c.item.nombre || '').toUpperCase();
+          const matches = Array.from(
+            new Set((nom.match(patronVariante) || []).map((m) => m.replace(/\s+/g, ' ').trim()))
+          ).sort();
+          return matches.join('|') || nom;
+        })
+      );
+      return firmas.size > 1;
+    };
+
+    const maxScoreSub = filtradosSub.length > 0 ? filtradosSub[0].scoreTotal : 0;
+    const empatadosTopSub =
+      filtradosSub.length > 1
+        ? filtradosSub.filter((c) => c.scoreTotal === maxScoreSub)
+        : [];
+    const hayEmpateVariantesSub =
+      !esSoloMarcaSinModelo &&
+      !esConsultaGuardafangoOTapabarro &&
+      !pideParODos &&
+      tieneDiferenciaVarianteEnEmpate(empatadosTopSub);
+
+    const candidatosSub = hayEmpateVariantesSub
+      ? empatadosTopSub.slice(0, 3)
+      : filtradosSub.slice(
+          0,
+          esSoloMarcaSinModelo
+            ? 5
+            : esConsultaGuardafangoOTapabarro
+            ? 4
+            : pideParODos
+            ? 2
+            : 1
+        );
 
     let trazaSeleccionGeminiSub = null;
     let trazaCerebroLunaSub = null;
@@ -5335,6 +5364,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
         esOpcionesPorModeloSinModeloEspecifico,
         marcaVehiculo: vehiculo?.marca || '',
+        motorVehiculo: vehiculo?.motor || '',
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];

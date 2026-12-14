@@ -317,10 +317,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     )
   ) {
     return (
-      `El valor publicado de **$${precioIva} IVA inc.** para el **${nombreCorto}** (\`${item.skuPublicoFrp}\`) ya tiene aplicado nuestro **precio directo de tienda online** (con IVA incluido y 3 meses de garantía).\n` +
-      (carritoCotizado.length > 1
-        ? `💡 Si llevas ambos repuestos en el mismo pedido, ahorras pagando **un solo despacho consolidado**.\n`
-        : '') +
+      `Los precios publicados ya son los finales.\n` +
       `👉 Puedes comprarlo directo aquí: ${item.urlProductoWoo}`
     );
   }
@@ -475,6 +472,9 @@ export function construirRespuestaAgente1Recepcion({
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
+    if (/\b(descuento|descuentos|rebaja|rebajas|ultimo\s+precio|precio\s+final)\b/.test(limpioMsg)) {
+      return 'Los precios publicados ya son los finales.';
+    }
     const pideCatalogoGeneralAuto =
       /\b(mandame\s+repuestos|enviame\s+repuestos|que\s+repuestos\s+tienen|que\s+tienen\s+para|repuestos\s+para\s+es[eo]\s+auto|que\s+piezas\s+tienen|catalogo)\b/.test(
         limpioMsg

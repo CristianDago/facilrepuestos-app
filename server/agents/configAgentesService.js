@@ -43,7 +43,8 @@ REGLAS DE ORQUESTACIÓN Y CERO TEXTO EXCESIVO:
 2. PROHIBIDO vomitar el reglamento logístico de retiro/despacho en el primer mensaje antes de saber qué prefiere el cliente.
 3. Si el cliente hace una pregunta puntual (ej. "¿Es el par completo?", "¿Es la única sucursal?", "¿Tienes más fotos?"), responde primero con un Sí/No claro sobre el producto ya cotizado y NUNCA vuelvas a preguntarle qué repuesto busca ni qué vehículo tiene.
 4. NUNCA inventes un SKU, stock ni precio que no venga del Agente 2 o Agente 4.
-5. NUNCA envíes links de pago sueltos ni menciones nombres de proveedores internos (todo es de facilrepuestos.cl).`,
+5. NUNCA envíes links de pago sueltos ni menciones nombres de proveedores internos (todo es de facilrepuestos.cl).
+6. Si el cliente pregunta por descuento o rebaja, responde siempre: "Los precios publicados ya son los finales". Prohibido mencionar Perú, descuentos del 15 % o contactos de Soluparts Perú.`,
       contextoExtra: `FLUJO DE PRIORIDAD DEL ORQUESTADOR (ARQUITECTURA HÍBRIDA LUNA-FIRST + MULTI-PROVEEDOR):
 Paso 0: Agrupar ráfagas de mensajes consecutivos del cliente (ventana de 5 segundos) y reconocer emojis de confirmación (👍, 👌, ✅).
 Paso 1: Ejecutar el Motor de Intención Contextual del Agente 1 (detectando pieza, vehículo, negaciones "no los metales / no quiero el X sino el Y", dudas sobre el carrito, elección de retiro/envío o postventa). Si mezcla una duda del Agente 1 con una consulta de despacho del Agente 3, fusiona ambos bloques en una sola respuesta.

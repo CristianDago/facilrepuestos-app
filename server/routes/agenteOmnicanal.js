@@ -1086,6 +1086,129 @@ const STOPWORDS_BUSQUEDA = new Set([
 /**
  * Normaliza errores ortográficos y jerga automotriz chilena detectada en las 98 conversaciones de Luna.
  */
+export const PIEZAS_CLAVE_NOMBRE = [
+  'PARACHOQUE',
+  'NEBLINERO',
+  'MENSULA',
+  'OPTICO',
+  'AMORTIGUADOR',
+  'PASTILLAS',
+  'DISCO',
+  'BANDEJA',
+  'RADIADOR',
+  'EMBRAGUE',
+  'ESPEJO',
+  'CAPOT',
+  'TAPABARRO',
+  'MASCARA',
+  'FRONTAL',
+  'CULATA',
+  'ALTERNADOR',
+  'CREMALLERA',
+  'HOMOCINETICA',
+  'MAZA',
+  'ROTULA',
+  'BIELETA',
+  'TERMINAL',
+  'AXIAL',
+  'CAZOLETA',
+  'BUJIA',
+  'BOBINA',
+  'BOMBA',
+  'TERMOSTATO',
+  'FILTRO',
+  'SOPORTE',
+  'RETEN',
+  'EMPAQUETADURA',
+  'PISTON',
+  'ANILLO',
+  'VALVULA',
+  'CORREA',
+  'CADENA',
+  'TENSOR',
+  'CALIPER',
+  'TAMBOR',
+  'BALATA',
+  'MANILLA',
+  'PORTALON',
+  'PIOLA',
+  'INYECTOR',
+  'CINTA',
+  'AIRBAG',
+  'TELECOMANDO',
+  'SENSOR',
+  'SONDA',
+  'MULTIPLE',
+  'CONDENSADOR',
+  'ELECTROVENTILADOR',
+  'COMPRESOR',
+  'VOLANTE',
+  'CIGUENAL',
+  'EJE',
+  'CARDAN',
+  'DIFERENCIAL',
+  'SERVOFRENO',
+  'PALIER',
+  'SEMIEJE',
+  'TRIPOIDE',
+  'HORQUILLA',
+  'PRENSA',
+  'ESPIRAL',
+  'INTERCOOLER',
+  'TURBO',
+  'CABLE',
+  'BUJE',
+  'LUZ',
+  'FOCO',
+  'CILINDRO',
+  'CHAPA',
+  'BISAGRA',
+  'PARABRISAS',
+  'LUNETA',
+  'PISADERA',
+  'REJILLA',
+  'GRILLA',
+  'METAL',
+  'RODAMIENTO',
+  'FAROL',
+  'DEPOSITO',
+  'GUARDAFANGO',
+  'EMBELLECEDOR',
+  'MOLDURA',
+  'MARCO',
+  'REFLECTANTE',
+  'BISEL',
+  'PASADOR',
+  'DAMPER',
+  'DEPRESOR',
+  'CUERPO',
+  'ACELERACION',
+  'MASA',
+];
+
+export function normalizarTokenPiezaSingular(tok = '') {
+  const u = String(tok || '').toUpperCase().trim();
+  if (!u) return '';
+  if (u === 'MASA' || u === 'MASAS' || u === 'MAZAS') return 'MAZA';
+  if (u === 'PASTILLAS' || u === 'PARABRISAS') return u;
+  if (PIEZAS_CLAVE_NOMBRE.includes(u)) return u;
+  if (u.endsWith('CES') && u.length >= 4) {
+    const corteZ = `${u.slice(0, -3)}Z`;
+    if (PIEZAS_CLAVE_NOMBRE.includes(corteZ)) return corteZ;
+  }
+  if (u.endsWith('ES') && u.length >= 4) {
+    const corte1 = u.slice(0, -1);
+    const corte2 = u.slice(0, -2);
+    if (PIEZAS_CLAVE_NOMBRE.includes(corte1)) return corte1;
+    if (PIEZAS_CLAVE_NOMBRE.includes(corte2)) return corte2;
+    return corte2;
+  }
+  if (u.endsWith('S') && u.length > 3) {
+    return u.slice(0, -1);
+  }
+  return u;
+}
+
 function normalizarTextoAutomotriz(texto = '') {
   let t = String(texto || '');
   // Si el cliente pega un enlace de producto de nuestra propia tienda `https://facilrepuestos.cl/producto/manilla-exterior-.../`,
@@ -4119,111 +4242,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
 
     // 3.A) Buscar en Catálogo Unificado Multi-Proveedor (`inventario`)
-    const PIEZAS_CLAVE_NOMBRE = [
-      'PARACHOQUE',
-      'NEBLINERO',
-      'MENSULA',
-      'OPTICO',
-      'AMORTIGUADOR',
-      'PASTILLAS',
-      'DISCO',
-      'BANDEJA',
-      'RADIADOR',
-      'EMBRAGUE',
-      'ESPEJO',
-      'CAPOT',
-      'TAPABARRO',
-      'MASCARA',
-      'FRONTAL',
-      'CULATA',
-      'ALTERNADOR',
-      'CREMALLERA',
-      'HOMOCINETICA',
-      'MAZA',
-      'ROTULA',
-      'BIELETA',
-      'TERMINAL',
-      'AXIAL',
-      'CAZOLETA',
-      'BUJIA',
-      'BOBINA',
-      'BOMBA',
-      'TERMOSTATO',
-      'FILTRO',
-      'SOPORTE',
-      'RETEN',
-      'EMPAQUETADURA',
-      'PISTON',
-      'ANILLO',
-      'VALVULA',
-      'CORREA',
-      'CADENA',
-      'TENSOR',
-      'CALIPER',
-      'TAMBOR',
-      'BALATA',
-      'MANILLA',
-      'PORTALON',
-      'PIOLA',
-      'INYECTOR',
-      'CINTA',
-      'AIRBAG',
-      'TELECOMANDO',
-      'SENSOR',
-      'SONDA',
-      'MULTIPLE',
-      'CONDENSADOR',
-      'ELECTROVENTILADOR',
-      'COMPRESOR',
-      'VOLANTE',
-      'CIGUENAL',
-      'EJE',
-      'CARDAN',
-      'DIFERENCIAL',
-      'SERVOFRENO',
-      'PALIER',
-      'SEMIEJE',
-      'TRIPOIDE',
-      'HORQUILLA',
-      'PRENSA',
-      'ESPIRAL',
-      'INTERCOOLER',
-      'TURBO',
-      'CABLE',
-      'CILINDRO',
-      'CHAPA',
-      'BISAGRA',
-      'PARABRISAS',
-      'LUNETA',
-      'PISADERA',
-      'REJILLA',
-      'GRILLA',
-      'METAL',
-      'RODAMIENTO',
-      'FAROL',
-      'DEPOSITO',
-      'GUARDAFANGO',
-      'EMBELLECEDOR',
-      'MOLDURA',
-      'MARCO',
-      'REFLECTANTE',
-      'BISEL',
-      'PASADOR',
-      'DAMPER',
-      'DEPRESOR',
-      'CUERPO',
-      'ACELERACION',
-      'MASA',
-    ];
-    const normalizarTokenPiezaSingular = (tok = '') => {
-      const u = String(tok || '').toUpperCase().trim();
-      if (u === 'MASA' || u === 'MASAS' || u === 'MAZAS') return 'MAZA';
-      if (u === 'PASTILLAS') return 'PASTILLAS';
-      if (u === 'PARABRISAS') return 'PARABRISAS';
-      if (u.endsWith('ES') && u.length > 4) return u.slice(0, -2);
-      if (u.endsWith('S') && u.length > 3) return u.slice(0, -1);
-      return u;
-    };
     const skuBuscadoExplicito =
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
     const piezasClaveEnSub = Array.from(

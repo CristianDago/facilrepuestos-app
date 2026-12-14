@@ -503,7 +503,11 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
     fabricante,
     marcaRepuesto: fabricante,
     origen: String(raw.origen_pais || docExistente?.origen || '').trim().toUpperCase(),
-    descripcion: docExistente?.descripcion || `Catálogo federado ${nodo.nombre} (${skuPublicoFrp})`,
+    descripcion:
+      docExistente?.descripcion &&
+      !/\b(soluparts|ailoo|federado)\b/i.test(String(docExistente.descripcion))
+        ? docExistente.descripcion
+        : '',
     stock,
     stockSantiago: tieneDesgloseZonas ? stockStgo : stock,
     stockRancagua: tieneDesgloseZonas ? stockRanc : 0,

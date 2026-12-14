@@ -1217,7 +1217,12 @@ const escHtml = (s) => String(s ?? '')
 
 function descripcionDeItem(item) {
   const partes = [];
-  if (item.descripcion) partes.push(escHtml(item.descripcion).replace(/\r?\n/g, '<br>'));
+  if (
+    item.descripcion &&
+    !/\b(soluparts|ailoo|federado)\b/i.test(String(item.descripcion))
+  ) {
+    partes.push(escHtml(item.descripcion).replace(/\r?\n/g, '<br>'));
+  }
   if (item.fabricante || item.marcaRepuesto) {
     partes.push(`<strong>Marca:</strong> ${escHtml(item.fabricante || item.marcaRepuesto)}`);
   }

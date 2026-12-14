@@ -4859,7 +4859,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ),
       ];
 
-      if (itemsCombinadosIa.length > 0) {
+      if (itemsCombinadosIa.length > 0 && piezasClaveEnSub.length > 0 && sub.tokensRepuesto.length > 0) {
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
         const nuevosDesdeLuna = itemsCombinadosIa
           .filter((item) => {
@@ -4869,12 +4869,25 @@ export async function ejecutarCascadaAgenteOmnicanal({
               .replace(/[\u0300-\u036f]/g, '');
             const nomPiezaSinVeh = nomNorm.split(/\s+PARA\s+/)[0].trim();
             if (!cumpleReglasEstrictasAgente2(nomPiezaSinVeh, item.skuPublicoFrp)) return false;
-            if (piezasClaveEnSub.length > 0) {
-              return piezasClaveEnSub.some((pieza) =>
-                obtenerVariantesTokenPieza(pieza).some((variante) => nomPiezaSinVeh.includes(variante))
-              );
-            }
-            return true;
+            // Exigir que el nombre de la pieza (antes de "PARA") contenga TODOS los tokens clave de pieza pedidos
+            // y los tokens del repuesto pedido (con sus variantes/sinónimos), bloqueando cualquier override parcial (ej. EJE LEVA ADMISION por CUERPO ACELERACION).
+            const cumplePiezasClave = piezasClaveEnSub.every((pieza) =>
+              obtenerVariantesTokenPieza(pieza).some((variante) =>
+                new RegExp(`\\b${variante}S?\\b`).test(nomPiezaSinVeh)
+              )
+            );
+            if (!cumplePiezasClave) return false;
+            const tokensSustantivosSub = sub.tokensRepuesto.filter(
+              (t) =>
+                !/^(DELANTER[OA]S?|TRASER[OA]S?|IZQUIERD[OA]S?|DERECH[OA]S?|LH|RH|PILOTO|COPILOTO|CONDUCTOR|ACOMPANANTE|LADO|SUPERIOR|INFERIOR|COMPLETO|COMPLETA|KIT|SET|JUEGO|PAR)$/.test(
+                  t
+                )
+            );
+            return tokensSustantivosSub.every((tok) =>
+              obtenerVariantesTokenPieza(tok).some((variante) =>
+                new RegExp(`\\b${variante}S?\\b`).test(nomPiezaSinVeh)
+              )
+            );
           })
           .slice(0, limiteOpciones)
           .map((item) => ({

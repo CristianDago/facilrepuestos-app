@@ -2130,6 +2130,26 @@ function detectarComunaOModalidadEntrega(texto = '') {
 }
 
 /**
+ * Detecta si el mensaje del cliente es un afirmativo corto de confirmación
+ * ("sí", "si", "ok", "dale", "bueno", "porfa", "claro", "ya", "listo", "de acuerdo").
+ */
+function esAfirmativoConfirmacionCorto(texto = '') {
+  const raw = String(texto || '').trim();
+  if (/^[👍👌✅🙌🤝]+$/u.test(raw)) return true;
+  const limpio = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!limpio) return false;
+  return /^(?:si|sii+|ok|okay|oka|okey|dale|bueno|porfa|por\s+favor|claro|ya|listo|de\s+acuerdo|perfecto|me\s+parece|buscalo|busquenlo|puedo\s+esperar)(?:\s+(?:porfa|por\s+favor|dale|gracias|ok|claro|buscalo|busquenlo|me\s+parece|espero|te\s+espero))?$/.test(
+    limpio
+  );
+}
+
+/**
  * Detecta si el cliente escribió la palabra clave `COMPRAR` o solicita confirmar la compra.
  */
 function esIntencionComprar(texto = '') {
@@ -2570,95 +2590,42 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
   }
 
-  // ─── PASO 0.B: INTENCIÓN DE COMPRA DIRECTA EN TIENDA WORDPRESS (AGENTE 5) ─────
-  // Ya NO existe el antiguo flujo de pedir RUT/Boleta/Dirección por WhatsApp con el comando COMPRAR:
-  // el cliente compra directamente en el link de facilrepuestos.cl que le enviamos automáticamente,
-  // donde WordPress calcula su despacho y fecha de entrega, y el Webhook de WordPress confirma la venta por WhatsApp.
-  const estadoFlujoCompra = null;
-  const compraFuePausada = false;
-  const pidioComprarAhora = esIntencionComprar(textoBruto);
-  const nodosDespachoActivos = await obtenerNodosDespachoActivos(db);
-  if (modoForzado === 'auto' && pidioComprarAhora) {
-    if (carritoActual.length === 0) {
-      return {
-        vehiculoDetectado: sesion.vehiculoContexto || null,
-        carritoCotizado: [],
-        comunaCliente: sesion.comunaCliente || null,
-        modalidadEntrega: sesion.modalidadEntrega || null,
-        pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: null,
-        repuestoPendienteContexto: null,
-        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
-        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
-        respuestaTexto:
-          'Aún no tenemos un repuesto cotizado en pantalla. Cuéntame **qué repuesto necesitas** y la **patente** de tu vehículo (o marca, modelo y año) para enviarte el link directo de compra en **facilrepuestos.cl**.',
-        trazaCascada: {
-          accionTomada: 'flujo_compra_sin_items',
-          vehiculoDetectado: sesion.vehiculoContexto || null,
-          reglasConocimientoAplicadas: [],
-          candidatosInventario: [],
-          escalamientoCreado: null,
-          solicitudWspCreada: null,
-        },
-      };
-    }
+  // ─── PASO 0.B2: CONFIRMACIÓN DEL CLIENTE PARA BUSCAR EN MESA DE ABASTECIMIENTO ──
+  // Dispara agente4 SOLO si existe `confirmacionMesaWspPendiente` vigente (creada en el turno inmediatamente anterior)
+  // Y el mensaje es afirmativo. Si el cliente responde cualquier otra cosa, limpia `confirmacionMesaWspPendiente`.
+  const msgsPreviosAgente = Array.isArray(sesion.mensajes)
+    ? sesion.mensajes.filter((m) => m.autor === 'agente_ia' || m.rol === 'agente')
+    : [];
+  const ultMsgAgenteMesa =
+    msgsPreviosAgente.length > 0 ? msgsPreviosAgente[msgsPreviosAgente.length - 1] : null;
+  const confirmacionMesaEsDelTurnoAnterior =
+    Boolean(sesion.confirmacionMesaWspPendiente) &&
+    (msgsPreviosAgente.length === 0 ||
+      ultMsgAgenteMesa?.trazaCascada?.accionTomada === 'mesa_whatsapp_viva' ||
+      ultMsgAgenteMesa?.trazaCascada?.accionTomada === 'cotizacion_parcial_con_mesa_wsp' ||
+      /proveedores\s+locales/i.test(String(ultMsgAgenteMesa?.texto || '')));
 
-    const linksCarro = construirLinksCarroWooCommerce(carritoActual);
-    const lineasLinks = carritoActual.map((it) => {
-      const nomLimpio = formatearNombreProductoParaVehiculoCliente(it.nombre);
-      return `• **${nomLimpio}** (\`${it.skuPublicoFrp}\`) — **$${Number(it.precioVentaConIva || 0).toLocaleString('es-CL')} IVA inc.**\n  👉 ${it.urlProductoWoo}`;
-    });
-    const linkCarroMulti =
-      carritoActual.length > 1 && linksCarro?.urlCarroUnificado
-        ? `\n\n🛒 **Link de tu carro con todos los productos:**\n👉 ${linksCarro.urlCarroUnificado}`
-        : '';
-
-    return {
-      vehiculoDetectado: sesion.vehiculoContexto || null,
-      carritoCotizado: carritoActual,
-      comunaCliente: sesion.comunaCliente || null,
-      modalidadEntrega: sesion.modalidadEntrega || null,
-      pedidoActivo: sesion.pedidoActivo || null,
-      flujoCompra: null,
-      repuestoPendienteContexto: null,
-      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
-      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
-      respuestaTexto:
-        `¡Excelente! 🛒 Para realizar tu compra de inmediato (ahí mismo en la página podrás elegir **despacho a tu dirección o retiro en tienda**, ver tu fecha de entrega y pagar con Webpay o transferencia), ingresa directo aquí:\n\n` +
-        `${lineasLinks.join('\n')}${linkCarroMulti}\n\n` +
-        `Apenas completes tu compra en **facilrepuestos.cl**, el sistema me avisa automáticamente para enviarte la confirmación por este mismo WhatsApp.`,
-      trazaCascada: {
-        accionTomada: 'cotizacion_directa',
-        vehiculoDetectado: sesion.vehiculoContexto || null,
-        reglasConocimientoAplicadas: [],
-        candidatosInventario: carritoActual,
-        escalamientoCreado: null,
-        solicitudWspCreada: null,
-      },
-    };
+  const pendMesaVigente = confirmacionMesaEsDelTurnoAnterior
+    ? sesion.confirmacionMesaWspPendiente
+    : null;
+  // Limpiar siempre `confirmacionMesaWspPendiente` de la sesión base para que nunca se arrastre a turnos futuros
+  if (sesion.confirmacionMesaWspPendiente) {
+    sesion = { ...sesion, confirmacionMesaWspPendiente: null };
   }
 
-  // ─── PASO 0.B2: CONFIRMACIÓN DEL CLIENTE PARA BUSCAR EN MESA DE ABASTECIMIENTO ──
-  // Solo enviamos la solicitud a los proveedores locales por WhatsApp (+56950960294) DESPUÉS de que el cliente
-  // confirme que desea que lo busquemos y puede esperar la oferta.
-  if (sesion.confirmacionMesaWspPendiente && modoForzado === 'auto') {
-    const pend = sesion.confirmacionMesaWspPendiente;
+  const esAfirmativoTurno = esAfirmativoConfirmacionCorto(textoBruto);
+
+  if (pendMesaVigente && modoForzado === 'auto') {
+    const pend = pendMesaVigente;
     const textoLimpioConf = String(textoBruto || '')
       .trim()
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
-    const esEmojiConfirmacion = /^[👍👌✅🙌🤝]+$/u.test(String(textoBruto || '').trim());
-    const confirmaBusqueda =
-      esEmojiConfirmacion ||
-      /^(si|sii+|dale|bueno|ya|ok|okay|por\s*favor|porfa|buscalo|busquenlo|me\s+parece|claro|obvio|de\s+acuerdo|perfecto|espero|te\s+espero|si\s+porfa|si\s+por\s+favor|si\s+dale|dale\s+porfa)\b/i.test(
-        textoLimpioConf
-      ) ||
-      /\b(si\s+buscalo|buscalo\s+porfa|si\s+me\s+parece|puedo\s+esperar)\b/i.test(textoLimpioConf);
-
+    const confirmaBusqueda = esAfirmativoTurno;
     const rechazaBusqueda =
-      /^(no|no\s+gracias|no\s+puedo\s+esperar|paso|dejalo|mejor\s+no|no\s+por\s+ahora)\b/i.test(
+      /^(no|no\s+gracias|no\s+puedo\s+esperar|paso|dejalo|mejor\s+no|no\s+por\s+ahora)\b[\s.!]*$/i.test(
         textoLimpioConf
       );
 
@@ -2763,7 +2730,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         comunaCliente: sesion.comunaCliente || null,
         modalidadEntrega: sesion.modalidadEntrega || null,
         pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: estadoFlujoCompra,
+        flujoCompra: null,
         repuestoPendienteContexto: null,
         confirmacionMesaWspPendiente: null,
         escalamientosAbiertos: sesion.escalamientosAbiertos || [],
@@ -2789,7 +2756,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         comunaCliente: sesion.comunaCliente || null,
         modalidadEntrega: sesion.modalidadEntrega || null,
         pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: estadoFlujoCompra,
+        flujoCompra: null,
         repuestoPendienteContexto: null,
         confirmacionMesaWspPendiente: null,
         escalamientosAbiertos: sesion.escalamientosAbiertos || [],
@@ -2806,6 +2773,78 @@ export async function ejecutarCascadaAgenteOmnicanal({
         },
       };
     }
+  }
+
+  // ─── PASO 0.B: INTENCIÓN DE COMPRA DIRECTA EN TIENDA WORDPRESS (AGENTE 5) ─────
+  // Un afirmativo ("sí", "ok", "dale", etc.) con `carritoCotizado` no vacío y sin `confirmacionMesaWspPendiente`
+  // se trata como intención de compra (envía link de compra), nunca como mesa de proveedores.
+  const estadoFlujoCompra = null;
+  const compraFuePausada = false;
+  const pidioComprarAhora =
+    esIntencionComprar(textoBruto) ||
+    (esAfirmativoTurno && carritoActual.length > 0 && !pendMesaVigente);
+  const nodosDespachoActivos = await obtenerNodosDespachoActivos(db);
+  if (modoForzado === 'auto' && pidioComprarAhora) {
+    if (carritoActual.length === 0) {
+      return {
+        vehiculoDetectado: sesion.vehiculoContexto || null,
+        carritoCotizado: [],
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto:
+          'Aún no tenemos un repuesto cotizado en pantalla. Cuéntame **qué repuesto necesitas** y la **patente** de tu vehículo (o marca, modelo y año) para enviarte el link directo de compra en **facilrepuestos.cl**.',
+        trazaCascada: {
+          accionTomada: 'flujo_compra_sin_items',
+          vehiculoDetectado: sesion.vehiculoContexto || null,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [],
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+
+    const linksCarro = construirLinksCarroWooCommerce(carritoActual);
+    const lineasLinks = carritoActual.map((it) => {
+      const nomLimpio = formatearNombreProductoParaVehiculoCliente(it.nombre);
+      return `• **${nomLimpio}** (\`${it.skuPublicoFrp}\`) — **$${Number(it.precioVentaConIva || 0).toLocaleString('es-CL')} IVA inc.**\n  👉 ${it.urlProductoWoo}`;
+    });
+    const linkCarroMulti =
+      carritoActual.length > 1 && linksCarro?.urlCarroUnificado
+        ? `\n\n🛒 **Link de tu carro con todos los productos:**\n👉 ${linksCarro.urlCarroUnificado}`
+        : '';
+
+    return {
+      vehiculoDetectado: sesion.vehiculoContexto || null,
+      carritoCotizado: carritoActual,
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      flujoCompra: null,
+      repuestoPendienteContexto: null,
+      confirmacionMesaWspPendiente: null,
+      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+      respuestaTexto:
+        `¡Excelente! 🛒 Para realizar tu compra de inmediato (ahí mismo en la página podrás elegir **despacho a tu dirección o retiro en tienda**, ver tu fecha de entrega y pagar con Webpay o transferencia), ingresa directo aquí:\n\n` +
+        `${lineasLinks.join('\n')}${linkCarroMulti}\n\n` +
+        `Apenas completes tu compra en **facilrepuestos.cl**, el sistema me avisa automáticamente para enviarte la confirmación por este mismo WhatsApp.`,
+      trazaCascada: {
+        accionTomada: 'cotizacion_directa',
+        intencionConversacional: 'INTENCION_COMPRA',
+        vehiculoDetectado: sesion.vehiculoContexto || null,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: carritoActual,
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
   }
 
   // ─── PASO 0.C: ANTI-SPAM DE SEGUIMIENTO ("ESPERO", "GRACIAS", "¿AÚN NADA?") ─

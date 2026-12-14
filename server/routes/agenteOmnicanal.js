@@ -3473,6 +3473,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     clasificacion.usarRepuestoPendiente = true;
     clasificacion.repuestoCombinado = repuestoPendienteSesionEfectivo;
   }
+  let nluGeminiCrudo = null;
   // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
   if (
     modoForzado === 'auto' &&
@@ -3487,6 +3488,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       sesion: { ...sesion, carritoCotizado: carritoActual },
       vehiculoActual: vehiculo,
     });
+    nluGeminiCrudo = nluGemini || null;
     if (nluGemini) {
       if (Array.isArray(nluGemini.repuestoBuscado?.palabrasExcluidas)) {
         for (const ex of nluGemini.repuestoBuscado.palabrasExcluidas) {
@@ -3961,6 +3963,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         accionTomada: accionTomadaConv,
         intencionConversacional: clasificacion.tipo,
         vehiculoDetectado: vehiculo,
+        nluGemini: nluGeminiCrudo,
         reglasConocimientoAplicadas: [],
         candidatosInventario: pideFotoEnMensaje ? carritoActual : [],
         escalamientoCreado: null,
@@ -3991,6 +3994,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
   const subConsultasSinStock = [];
+  const trazaBusquedaPorSub = [];
   const baseUrlTienda = obtenerUrlBaseTiendaWoo();
 
   for (const sub of subConsultas) {
@@ -4831,37 +4835,60 @@ export async function ejecutarCascadaAgenteOmnicanal({
           }
         }
 
+        const stockSinSerena =
+          item.nodoAilooId === 'soluparts' &&
+          (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+            ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
+            : Number(item.stock || 0);
+
         return {
           item,
+          stockSinSerena,
           scoreRepuesto,
           scoreVehiculo,
           scoreTotal: scoreRepuesto + scoreVehiculo,
         };
-      })
-      .filter((c) => {
-        const stockSinSerena =
-          c.item.nodoAilooId === 'soluparts' &&
-          (c.item.stockSantiago !== undefined || c.item.stockRancagua !== undefined)
-            ? Math.max(0, Number(c.item.stockSantiago || 0) + Number(c.item.stockRancagua || 0))
-            : Number(c.item.stock || 0);
-        return (
+      });
+
+    const conteoFilasTrasFiltroVehiculoSub = evaluadosSub.filter(
+      (c) => c.stockSinSerena > 0 && c.scoreVehiculo >= 0
+    ).length;
+    const filtradosSub = evaluadosSub
+      .filter(
+        (c) =>
           c.scoreRepuesto >= 4 &&
           c.scoreVehiculo >= 0 &&
           c.scoreTotal >= 8 &&
-          stockSinSerena > 0
-        );
-      })
+          c.stockSinSerena > 0
+      )
+      .sort((a, b) => b.scoreTotal - a.scoreTotal);
+    const conteoFilasTrasFiltroPalabrasSub = filtradosSub.length;
+    const top10ScoringSub = [...evaluadosSub]
+      .filter((c) => c.stockSinSerena > 0 && c.scoreRepuesto > 0)
       .sort((a, b) => b.scoreTotal - a.scoreTotal)
-      .slice(
-        0,
-        esSoloMarcaSinModelo
-          ? 5
-          : esConsultaGuardafangoOTapabarro
-          ? 4
-          : pideParODos
-          ? 2
-          : 1
-      );
+      .slice(0, 10)
+      .map((c) => ({
+        skuPublicoFrp: c.item.skuPublicoFrp || c.item.codigo || '',
+        codigo: c.item.codigo || '',
+        nombre: c.item.nombre || '',
+        scoreRepuesto: c.scoreRepuesto,
+        scoreVehiculo: c.scoreVehiculo,
+        scoreTotal: c.scoreTotal,
+      }));
+
+    const candidatosSub = filtradosSub.slice(
+      0,
+      esSoloMarcaSinModelo
+        ? 5
+        : esConsultaGuardafangoOTapabarro
+        ? 4
+        : pideParODos
+        ? 2
+        : 1
+    );
+
+    let trazaSeleccionGeminiSub = null;
+    let trazaCerebroLunaSub = null;
 
     // ─── MOTOR HÍBRIDO LUNA-FIRST + MULTI-PROVEEDOR (ALTERNATIVA 1) ──────────
     // Consultamos en vivo al cerebro de Luna (`soluparts-chat` sobre BigQuery `v_agente_catalogo` con `sesionId` persistente)
@@ -4904,6 +4931,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
           itemsInventario,
         }),
       ]);
+      trazaSeleccionGeminiSub = seleccionNativaFrp || null;
+      trazaCerebroLunaSub = consultaCopiloto
+        ? {
+            skusDetectados: consultaCopiloto.skusDetectados || [],
+            itemsEncontradosSkus: (consultaCopiloto.itemsEncontrados || []).map(
+              (it) => it.skuPublicoFrp || it.codigo
+            ),
+            respuestaTexto: consultaCopiloto.respuestaTexto || null,
+          }
+        : null;
 
       const itemsNativosSeleccionados =
         seleccionNativaFrp && Array.isArray(seleccionNativaFrp.skusSeleccionados) && seleccionNativaFrp.skusSeleccionados.length > 0
@@ -5095,6 +5132,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
     } else if (reglasSub.length === 0) {
       subConsultasSinStock.push(sub);
     }
+
+    trazaBusquedaPorSub.push({
+      resumenRepuesto: sub.resumenRepuesto,
+      tokensRepuesto: sub.tokensRepuesto,
+      conteoFilasTrasFiltroVehiculo: conteoFilasTrasFiltroVehiculoSub,
+      conteoFilasTrasFiltroPalabras: conteoFilasTrasFiltroPalabrasSub,
+      top10Scoring: top10ScoringSub,
+      salidaSeleccionGemini: trazaSeleccionGeminiSub,
+      salidaCerebroLuna: trazaCerebroLunaSub,
+    });
   }
 
   const principalSub = subConsultas[0];
@@ -5664,7 +5711,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
       accionTomada,
       intencionConversacional: 'BUSQUEDA_CATALOGO',
       vehiculoDetectado: vehiculo,
+      nluGemini: nluGeminiCrudo,
       subConsultasDetectadas: subConsultas.map((s) => s.resumenRepuesto),
+      conteoFilasTrasFiltroVehiculo: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroVehiculo ?? 0,
+      conteoFilasTrasFiltroPalabras: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroPalabras ?? 0,
+      top10Scoring: trazaBusquedaPorSub[0]?.top10Scoring || [],
+      salidaSeleccionGemini: trazaBusquedaPorSub[0]?.salidaSeleccionGemini || null,
+      salidaCerebroLuna: trazaBusquedaPorSub[0]?.salidaCerebroLuna || null,
+      trazaBusquedaPorSub,
       reglasConocimientoAplicadas: reglasAplicadasGlobal,
       candidatosInventario: candidatosEncontradosGlobal,
       carroWooCommerce: linksCarroCotizacion,

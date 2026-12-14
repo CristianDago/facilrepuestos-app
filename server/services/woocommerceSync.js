@@ -380,29 +380,9 @@ const RANGOS_COMERCIALES_MODELOS_CHILE = {
   'ZNA RICH': [2011, 2022],
 };
 
-function inferirRangoComercialVehiculo(marca = '', modelo = '') {
-  const m = String(marca || '').trim().toUpperCase();
-  const mod = String(modelo || '').trim().toUpperCase();
-  const etiqueta = mod ? `${m} ${mod}` : m;
-
-  // 1. Coincidencia exacta o por prefijo en tabla de modelos comerciales en Chile
-  if (RANGOS_COMERCIALES_MODELOS_CHILE[etiqueta]) {
-    return RANGOS_COMERCIALES_MODELOS_CHILE[etiqueta];
-  }
-  for (const [clave, rango] of Object.entries(RANGOS_COMERCIALES_MODELOS_CHILE)) {
-    if (etiqueta.startsWith(`${clave} `)) {
-      if (/\bOLD\b/.test(mod)) return [rango[0], Math.min(rango[1], 2019)];
-      if (/\bNEW\b/.test(mod)) return [Math.max(rango[0], 2018), Math.max(rango[1], 2025)];
-      return rango;
-    }
-  }
-
-  // 2. Reglas por generación (OLD vs NEW / PRO / PLUS)
-  if (/\bOLD\b/.test(mod)) return [2010, 2018];
-  if (/\b(?:NEW|PRO|PLUS)\b/.test(mod)) return [2018, 2026];
-
-  // 3. Ventana comercial activa del parque automotriz compatible en Chile
-  return [2012, 2024];
+function inferirRangoComercialVehiculo() {
+  // No inventar rangos de años por defecto cuando el ítem no tiene año explícito.
+  return null;
 }
 
 export function formatearRangoAniosCompatibilidad(anioDesdeRaw, anioHastaRaw, nombreProducto = '') {
@@ -633,23 +613,8 @@ export function extraerCompatibilidadesVehiculoDeItem(item = {}) {
     }
   }
 
-  // Si el producto tiene vehículo compatible (marca/modelo) pero no traía un sub-rango explícito en el SKU,
-  // expandir los años comerciales del modelo para que el filtro global `Año` (`pa_anio`) en WordPress
-  // permita filtrar por Marca + Modelo + Año específico en todo el catálogo.
-  if (aniosIndividualesSet.size === 0 && (modelosJerarquicos.length > 0 || marcas.length > 0)) {
-    if (modelosJerarquicos.length > 0) {
-      for (const m of modelosJerarquicos) {
-        const [ini, fin] = inferirRangoComercialVehiculo(m.marca, m.modelo);
-        for (let y = ini; y <= fin; y++) {
-          aniosIndividualesSet.add(String(y));
-        }
-      }
-    } else {
-      for (let y = 2012; y <= 2024; y++) {
-        aniosIndividualesSet.add(String(y));
-      }
-    }
-  }
+  // Si el producto no tiene rango de años explícito (anioDesde / anioHasta ni en título),
+  // se deja `aniosIndividualesSet` vacío para omitir el atributo `Año` en WooCommerce sin inventar rangos por defecto.
 
   return {
     marcas,

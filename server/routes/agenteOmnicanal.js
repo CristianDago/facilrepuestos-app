@@ -4312,19 +4312,31 @@ export async function ejecutarCascadaAgenteOmnicanal({
                 .map((s) => s.trim())
                 .filter(Boolean);
 
+        // Respaldo acotado por título: solo evaluar la sección del vehículo que viene DESPUÉS de " PARA "
+        // (nunca antes, donde está el nombre de la pieza), y únicamente cuando marcasItem o modelosItem están vacíos.
+        const partesParaItem = nombreItemNorm.split(/\s+PARA\s+/);
+        const textoVehiculoPostPara =
+          partesParaItem.length > 1 ? partesParaItem.slice(1).join(' ').trim() : '';
+
         const matchExactoBasePre =
           modeloBaseToken &&
-          (modelosItem.includes(modeloBaseToken) ||
-            new RegExp(`\\b${modeloBaseToken}\\b`).test(nombreItemNorm));
+          (modelosItem.some(
+            (m) => m === modeloBaseToken || new RegExp(`\\b${modeloBaseToken}\\b`).test(m)
+          ) ||
+            (modelosItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              new RegExp(`\\b${modeloBaseToken}\\b`).test(textoVehiculoPostPara)));
 
         if (vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA') {
           if (
             marcasItem.includes(vehiculo.marca) ||
-            textoItem.includes(vehiculo.marca) ||
-            matchExactoBasePre
+            (marcasItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              (new RegExp(`\\b${vehiculo.marca}\\b`).test(textoVehiculoPostPara) ||
+                matchExactoBasePre))
           ) {
             scoreVehiculo += 4;
-          } else if (marcasItem.length > 0) {
+          } else if (marcasItem.length > 0 && !marcasItem.includes('MULTIMARCA')) {
             scoreVehiculo -= 10;
           }
         }
@@ -4334,24 +4346,32 @@ export async function ejecutarCascadaAgenteOmnicanal({
           const matchSubToken =
             modeloSubToken &&
             (modelosItem.some((m) => new RegExp(`\\b${modeloSubToken}\\b`).test(m)) ||
-              new RegExp(`\\b${modeloSubToken}\\b`).test(nombreItemNorm));
+              (modelosItem.length === 0 &&
+                Boolean(textoVehiculoPostPara) &&
+                new RegExp(`\\b${modeloSubToken}\\b`).test(textoVehiculoPostPara)));
           const matchFamilia =
             tokensModeloAceptados.some(
               (tokMod) =>
-                modelosItem.includes(tokMod) ||
-                new RegExp(`\\b${tokMod}\\b`).test(nombreItemNorm)
+                modelosItem.some((m) => m === tokMod || new RegExp(`\\b${tokMod}\\b`).test(m)) ||
+                (modelosItem.length === 0 &&
+                  Boolean(textoVehiculoPostPara) &&
+                  new RegExp(`\\b${tokMod}\\b`).test(textoVehiculoPostPara))
             ) ||
             modelosItem.some((m) => m.includes(vehiculo.modelo) || vehiculo.modelo.includes(m)) ||
-            textoItem.includes(vehiculo.modelo);
+            (modelosItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              textoVehiculoPostPara.includes(vehiculo.modelo));
 
           if (matchExactoBase && (!modeloSubToken || matchSubToken)) {
             scoreVehiculo += modeloSubToken ? 14 : 8;
           } else if (matchExactoBase && modeloSubToken && !matchSubToken) {
-            // Penalizar solo cuando el título del producto especifica explícitamente otro submodelo de la misma familia
-            // (ej. cliente pide "JOYEAR XL" y el ítem dice "JOYEAR X3, SX6" sin XL). Si el producto es para el modelo base general
-            // (ej. "para JMC TOURING" y Boostr devolvió "TOURING MINIBUS"), es compatible y suma puntaje.
+            // Penalizar solo cuando modelosCompatibles (o el sufijo post-"PARA" si modelosItem está vacío) especifica otro submodelo
             const regexOtroSubmodelo = new RegExp(`\\b${modeloBaseToken}\\s+(?:X\\d|XL|S\\d+|PRO|MAX|PLUS|\\d)\\b`);
-            if (regexOtroSubmodelo.test(nombreItemNorm)) {
+            const especificaOtroSub =
+              modelosItem.length > 0
+                ? modelosItem.some((m) => regexOtroSubmodelo.test(m))
+                : Boolean(textoVehiculoPostPara) && regexOtroSubmodelo.test(textoVehiculoPostPara);
+            if (especificaOtroSub) {
               scoreVehiculo -= 6;
             } else {
               scoreVehiculo += 8;
@@ -4359,8 +4379,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
           } else if (matchFamilia) {
             scoreVehiculo += 5;
           } else if (!marcasItem.includes('MULTIMARCA')) {
-            // Si el cliente especificó modelo (ej. JAC A137) y el producto NO coincide con ese modelo ni su familia (ej. es de JAC S2),
-            // penalizar fuertemente incluso cuando modelosCompatibles viene vacío y el modelo solo está en el título.
             scoreVehiculo -= 12;
           }
         }

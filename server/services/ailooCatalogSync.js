@@ -607,6 +607,20 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
     !tieneVistaConfigurada ||
     process.env.AILOO_BQ_LIVE !== 'true'
   ) {
+    const motivoOmitido =
+      nodo.activo === false
+        ? 'activo=false'
+        : !tieneVistaConfigurada
+        ? 'sin_vista_configurada'
+        : 'AILOO_BQ_LIVE_apagado';
+    console.log(
+      JSON.stringify({
+        evento: 'sync_catalogo_omitido',
+        nodoId: nodo.id,
+        motivo: motivoOmitido,
+        timestamp: new Date().toISOString(),
+      })
+    );
     return {
       nodoId: nodo.id,
       nombreNodo: nodo.nombre,
@@ -615,6 +629,7 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       vistaOrigen: null,
       modoOrigen: 'omitido_sin_origen_activo',
       omitido: true,
+      motivoOmitido,
       totalLeidos: 0,
       nuevos: 0,
       actualizados: 0,
@@ -898,21 +913,6 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
  * Global Repuestos queda excluido como nodo Ailoo/ERP interno ya que opera por cotización WhatsApp en la Mesa de Abastecimiento.
  */
 export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
-  // Si AILOO_BQ_LIVE no está activo, no evaluar nodos ni disparar falsos sync_catalogo_fallo
-  if (process.env.AILOO_BQ_LIVE !== 'true') {
-    return {
-      totalNodos: 0,
-      totalLeidos: 0,
-      totalNuevos: 0,
-      totalActualizados: 0,
-      totalAgotados: 0,
-      totalSinCambiosOmitidos: 0,
-      nodos: [],
-      omitidoMotivo: 'AILOO_BQ_LIVE no activo',
-      sincronizadoEn: new Date().toISOString(),
-    };
-  }
-
   // Eliminar cualquier nodo 'global' residual en nodos_ailoo
   await db.collection('nodos_ailoo').doc('global').delete().catch(() => null);
 
@@ -933,16 +933,59 @@ export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
     });
     snap = await db.collection('nodos_ailoo').get();
   }
-  const nodos = snap.docs
+
+  // Si AILOO_BQ_LIVE no está activo, emitir sync_catalogo_omitido por cada nodo y salir sin sync_catalogo_fallo
+  if (process.env.AILOO_BQ_LIVE !== 'true') {
+    const ahoraIso = new Date().toISOString();
+    const nodosOmitidos = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(n => n.id !== 'global');
+    for (const n of nodosOmitidos) {
+      console.log(
+        JSON.stringify({
+          evento: 'sync_catalogo_omitido',
+          nodoId: n.id,
+          motivo: 'AILOO_BQ_LIVE_apagado',
+          timestamp: ahoraIso,
+        })
+      );
+    }
+    return {
+      totalNodos: 0,
+      totalLeidos: 0,
+      totalNuevos: 0,
+      totalActualizados: 0,
+      totalAgotados: 0,
+      totalSinCambiosOmitidos: 0,
+      nodos: [],
+      omitidoMotivo: 'AILOO_BQ_LIVE_apagado',
+      sincronizadoEn: ahoraIso,
+    };
+  }
+
+  const todosNodos = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
-    .filter(
-      n =>
-        n.activo !== false &&
-        n.id !== 'global' &&
-        Boolean(n.projectId) &&
-        Boolean(n.datasetId || n.id === 'soluparts') &&
-        Boolean(n.tablaCatalogo || n.vistaCatalogo)
+    .filter(n => n.id !== 'global');
+  const nodos = [];
+  for (const n of todosNodos) {
+    const tieneVista = Boolean(
+      n.projectId &&
+        (n.datasetId || n.id === 'soluparts') &&
+        (n.tablaCatalogo || n.vistaCatalogo)
     );
+    if (n.activo === false || !tieneVista) {
+      console.log(
+        JSON.stringify({
+          evento: 'sync_catalogo_omitido',
+          nodoId: n.id,
+          motivo: n.activo === false ? 'activo=false' : 'sin_vista_configurada',
+          timestamp: new Date().toISOString(),
+        })
+      );
+      continue;
+    }
+    nodos.push(n);
+  }
 
   const resultados = [];
   for (const nodo of nodos) {

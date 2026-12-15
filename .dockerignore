@@ -1,7 +1,10 @@
 **/node_modules
+**/node_modules.nosync
 **/.git
 **/.DS_Store
+_auditoria_claude/
 client/dist
-client/.env.local
-server/.env
+client/.env*
+server/.env*
 server/.local-db.json
+*.log

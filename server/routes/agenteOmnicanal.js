@@ -308,6 +308,16 @@ async function registrarLeadCrmWhatsapp({
   datosCliente = null,
 }) {
   try {
+    // Nunca escribir en clientes_wsp_crm para sesiones de prueba web_cliente, sesiones demo o teléfonos ficticios +5690000*
+    const telCheck = String(sesion.clienteTelefono || '').replace(/[^\d+]/g, '');
+    if (
+      sesion.canal === 'web_cliente' ||
+      String(sesion.id || '').startsWith('audit-') ||
+      String(sesion.id || '').startsWith('ses-omni-demo') ||
+      /^\+?5690000\d{4}$/.test(telCheck)
+    ) {
+      return;
+    }
     const telRaw = String(sesion.clienteTelefono || '').trim();
     const telNorm = telRaw.replace(/[^\d+]/g, '');
     const docId =
@@ -700,6 +710,7 @@ const MODELOS_A_MARCA = {
   TERRANO: 'NISSAN',
   V16: 'NISSAN',
   L200: 'MITSUBISHI',
+  LANCER: 'MITSUBISHI',
   MONTERO: 'MITSUBISHI',
   OUTLANDER: 'MITSUBISHI',
   ASX: 'MITSUBISHI',
@@ -1389,7 +1400,7 @@ const TOKENS_NO_SUBMODELO_VEHICULO = new Set([
   'GL', 'GLS', 'GLX', 'STD', 'DLX', 'LUX', 'LUXURY', 'COMFORT', 'ELITE', 'SPORT',
   'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO', 'PASAJEROS',
   'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'DCAB', 'SCAB', 'DOBLE', 'CABINA', 'SIMPLE', 'BOX', 'CHASIS', 'CHASSIS',
-  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
+  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', 'GS', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
   'VVT', 'CRDI', 'HDI', 'TDI', 'TURBO', '16V', '8V', 'DOHC', 'SOHC', 'DIESEL', 'BENCINA', 'EURO4', 'EURO5', 'EURO6',
 ]);
 
@@ -1421,7 +1432,7 @@ function limpiarModeloYExtraerMotorVehiculo({ marcaRaw = '', modeloRaw = '', mot
       cilindradasDetectadas.push(tok.replace(/L$/i, ''));
       continue;
     }
-    if (TOKENS_NO_SUBMODELO_VEHICULO.has(tok)) {
+    if (TOKENS_NO_SUBMODELO_VEHICULO.has(tok) && !(tok === 'GS' && marcaNorm === 'MG')) {
       continue;
     }
     tokensLimpios.push(tok);
@@ -4817,9 +4828,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .trim();
+    const marcaVehUpper = String(vehiculo?.marca || '').toUpperCase().trim();
     const modeloTokens = modeloVehRaw
       .split(/[\s-]+/)
-      .filter((tok) => Boolean(tok) && !/^\d\.\d(?:T|L)?$/i.test(tok) && !TOKENS_NO_SUBMODELO_VEHICULO.has(tok));
+      .filter(
+        (tok) =>
+          Boolean(tok) &&
+          !/^\d\.\d(?:T|L)?$/i.test(tok) &&
+          (!TOKENS_NO_SUBMODELO_VEHICULO.has(tok) || (tok === 'GS' && marcaVehUpper === 'MG')) &&
+          !(marcaVehUpper === 'MG' && tok === 'MG')
+      );
     const modeloBaseToken = modeloTokens[0] || '';
     const modeloSubToken = modeloTokens.length > 1 ? modeloTokens[1] : '';
     const esSoloMarcaSinModelo = Boolean(

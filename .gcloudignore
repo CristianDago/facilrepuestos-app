@@ -1,0 +1,11 @@
+.git
+.gitignore
+**/node_modules
+**/node_modules.nosync
+**/.DS_Store
+_auditoria_claude/
+client/dist
+client/.env*
+server/.env*
+server/.local-db.json
+*.log

@@ -81,9 +81,8 @@ export function calcularFrescuraStockItem(
       edadHoras: null,
       requiereConfirmacionEquipo: false,
       etiquetaParentesis: 'bodega propia',
-      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
-        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
-        return `  📦 **Stock en ${etiquetaZona} (bodega propia):** ${txtUnidades}${sufijo}\n`;
+      construirLineaStock({ txtUnidades }) {
+        return `  📦 **Stock disponible (bodega propia):** ${txtUnidades}\n`;
       },
     };
   }
@@ -108,9 +107,8 @@ export function calcularFrescuraStockItem(
       edadHoras: null,
       requiereConfirmacionEquipo: true,
       etiquetaParentesis: 'sujeto a confirmación con nuestro equipo',
-      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
-        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
-        return `  📦 **Disponibilidad referencial en ${etiquetaZona} (sujeto a confirmación con nuestro equipo):** ${txtUnidades}${sufijo} — te lo confirmamos con nuestro equipo antes de tu compra o retiro\n`;
+      construirLineaStock({ txtUnidades }) {
+        return `  📦 **Disponibilidad referencial (sujeto a confirmación con nuestro equipo):** ${txtUnidades} — te lo confirmamos con nuestro equipo antes de tu compra o retiro\n`;
       },
     };
   }
@@ -132,9 +130,8 @@ export function calcularFrescuraStockItem(
       edadHoras,
       requiereConfirmacionEquipo: false,
       etiquetaParentesis,
-      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
-        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
-        return `  📦 **Stock en ${etiquetaZona} (${etiquetaParentesis}):** ${txtUnidades}${sufijo}\n`;
+      construirLineaStock({ txtUnidades }) {
+        return `  📦 **Stock disponible (${etiquetaParentesis}):** ${txtUnidades}\n`;
       },
     };
   }
@@ -146,9 +143,8 @@ export function calcularFrescuraStockItem(
       edadHoras,
       requiereConfirmacionEquipo: false,
       etiquetaParentesis: `stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar`,
-      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
-        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
-        return `  📦 **Stock en ${etiquetaZona} — stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar:** ${txtUnidades}${sufijo}\n`;
+      construirLineaStock({ txtUnidades }) {
+        return `  📦 **Stock disponible — stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar:** ${txtUnidades}\n`;
       },
     };
   }
@@ -159,9 +155,8 @@ export function calcularFrescuraStockItem(
     edadHoras,
     requiereConfirmacionEquipo: true,
     etiquetaParentesis: `última actualización hace ${horasRedondeadas} h — por confirmar con nuestro equipo`,
-    construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
-      const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
-      return `  📦 **Disponibilidad referencial en ${etiquetaZona} (última actualización hace ${horasRedondeadas} h, sujeto a confirmación):** ${txtUnidades}${sufijo} — te ofrecemos confirmarlo con nuestro equipo\n`;
+    construirLineaStock({ txtUnidades }) {
+      return `  📦 **Disponibilidad referencial (última actualización hace ${horasRedondeadas} h, sujeto a confirmación):** ${txtUnidades} — te ofrecemos confirmarlo con nuestro equipo\n`;
     },
   };
 }
@@ -210,10 +205,6 @@ export function redactarCotizacionOrquestada({
           : false,
     });
     const stockReal = Math.max(1, Number(c.stock || 1));
-    const stockStgo =
-      c.stockSantiago !== undefined ? Math.max(0, Number(c.stockSantiago || 0)) : stockReal;
-    const stockRanc =
-      c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
     const txtUnidades =
       stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
     const frescura = calcularFrescuraStockItem(c, {
@@ -223,23 +214,7 @@ export function redactarCotizacionOrquestada({
     if (frescura.requiereConfirmacionEquipo) {
       algunItemDesactualizadoMas12h = true;
     }
-    const lineaStockZona =
-      stockStgo > 0 && stockRanc > 0
-        ? frescura.construirLineaStock({
-            etiquetaZona: 'Santiago y Rancagua',
-            txtUnidades,
-            detalleExtra: `(${stockStgo} en Santiago · ${stockRanc} en Rancagua)`,
-          })
-        : stockStgo === 0 && stockRanc > 0
-        ? frescura.construirLineaStock({
-            etiquetaZona: 'Rancagua',
-            txtUnidades,
-            detalleExtra: '(disponible para retiro en Rancagua o despacho a Santiago y regiones)',
-          })
-        : frescura.construirLineaStock({
-            etiquetaZona: 'Santiago',
-            txtUnidades,
-          });
+    const lineaStockZona = frescura.construirLineaStock({ txtUnidades });
     const viñeta = esVariantesMismaPieza ? `${idx + 1}) ` : '• ';
     return (
       `${viñeta}**${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
@@ -317,17 +292,6 @@ export function redactarCotizacionOrquestada({
     ? `\n_(Nota: No tenemos esa empaquetadura suelta por separado, pero sí tenemos disponible el **Kit de Empaquetadura de motor completo** que la incluye)_`
     : '';
 
-  const hayStgoGlobal = itemsMostrar.some(
-    (c) => (c.stockSantiago !== undefined ? Number(c.stockSantiago || 0) : Number(c.stock || 1)) > 0
-  );
-  const hayRancGlobal = itemsMostrar.some((c) => Number(c.stockRancagua || 0) > 0);
-  const etiquetaZonaGlobal =
-    hayStgoGlobal && hayRancGlobal
-      ? 'en Santiago y Rancagua'
-      : !hayStgoGlobal && hayRancGlobal
-      ? 'en Rancagua (con despacho a Santiago y regiones)'
-      : 'en Santiago';
-
   const totalCarritoActualIva = (Array.isArray(carritoConsolidado) ? carritoConsolidado : []).reduce(
     (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
     0
@@ -342,12 +306,12 @@ export function redactarCotizacionOrquestada({
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : esOpcionesPorModeloSinModeloEspecifico
-    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos registradas ${etiquetaZonaGlobal} las siguientes opciones según el modelo:${notaKitCompleta}`
+    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos registradas las siguientes opciones según el modelo:${notaKitCompleta}`
     : esVariantesMismaPieza
-    ? `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos registradas ${etiquetaZonaGlobal} estas **${itemsMostrar.length} opciones/variantes**:${notaKitCompleta}`
+    ? `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos registradas estas **${itemsMostrar.length} opciones/variantes**:${notaKitCompleta}`
     : algunItemDesactualizadoMas12h
-    ? `¡Lo encontré en catálogo! 🚗 Tenemos registrado ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}** (sujeto a confirmación de stock con nuestro equipo):${notaKitCompleta}`
-    : `¡Lo encontré! 🚗 Sí tenemos disponible ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
+    ? `¡Lo encontré en catálogo! 🚗 Tenemos registrado compatible con tu **${etiquetaVehiculo}** (sujeto a confirmación de stock con nuestro equipo):${notaKitCompleta}`
+    : `¡Lo encontré! 🚗 Sí tenemos disponible compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
   const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
     ? `¿Para qué **modelo exacto y año** de **${marcaVehiculo || etiquetaVehiculo}** (o **patente**) la necesitas? Si ya identificaste tu modelo en la lista, puedes comprarla directo en su link para reservar tu unidad.`

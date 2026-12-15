@@ -4433,7 +4433,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
             hechoBase =
               `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
               `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
-              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
+              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña del Mar, Valparaíso, Curicó, Talca, Coquimbo):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
               `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
               (carritoActual.length > 0
                 ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.${notaBatAparte}\n\n`
@@ -4531,9 +4531,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         (c) =>
           `• SKU: ${c.skuPublicoFrp} | Nombre completo: ${c.nombre} | Precio IVA inc.: $${Number(
             c.precioVentaConIva || 0
-          ).toLocaleString('es-CL')} | Stock total: ${c.stock || 1} (Santiago: ${
-            c.stockSantiago ?? c.stock ?? 1
-          }, Rancagua: ${c.stockRancagua ?? 0}) | Años: ${c.anioDesde || 'todos'}-${
+          ).toLocaleString('es-CL')} | Stock disponible: ${c.stock || 1} | Años: ${c.anioDesde || 'todos'}-${
             c.anioHasta || 'todos'
           } | Link compra: ${c.urlProductoWoo}`
       )
@@ -6210,10 +6208,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
         const lineasDisponibles = candidatosEncontradosGlobal.map((c) => {
           const nomLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre);
           const stockReal = Math.max(1, Number(c.stock || 1));
-          const stockStgo =
-            c.stockSantiago !== undefined ? Math.max(0, Number(c.stockSantiago || 0)) : stockReal;
-          const stockRanc =
-            c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
           const txtUnidades =
             stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
           const frescura = calcularFrescuraStockItem(c, {
@@ -6223,30 +6217,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
           if (frescura.requiereConfirmacionEquipo) {
             algunItemParcialDesactualizadoMas12h = true;
           }
-          const lineaStock =
-            stockStgo > 0 && stockRanc > 0
-              ? frescura.construirLineaStock({
-                  etiquetaZona: 'Santiago y Rancagua',
-                  txtUnidades,
-                  detalleExtra: `(${stockStgo} en Santiago · ${stockRanc} en Rancagua)`,
-                })
-              : stockStgo === 0 && stockRanc > 0
-              ? frescura.construirLineaStock({
-                  etiquetaZona: 'Rancagua',
-                  txtUnidades,
-                  detalleExtra: '(disponible para retiro en Rancagua o despacho a Santiago y regiones)',
-                })
-              : frescura.construirLineaStock({
-                  etiquetaZona: 'Santiago',
-                  txtUnidades,
-                });
+          const lineaStock = frescura.construirLineaStock({ txtUnidades });
           return `• **${nomLimpio}** (\`${c.skuPublicoFrp}\`) — **$${c.precioVentaConIva.toLocaleString(
             'es-CL'
           )} IVA inc.**\n${lineaStock}  👉 Ver y comprar en tienda: ${c.urlProductoWoo}`;
         });
         const introParcial = algunItemParcialDesactualizadoMas12h
-          ? `¡Lo encontré en catálogo! 🚗 Para tu **${etiquetaVehiculo}** tenemos registrado en Santiago (sujeto a confirmación con nuestro equipo):\n\n`
-          : `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible de inmediato en Santiago:\n\n`;
+          ? `¡Lo encontré en catálogo! 🚗 Para tu **${etiquetaVehiculo}** tenemos registrado (sujeto a confirmación con nuestro equipo):\n\n`
+          : `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible:\n\n`;
         respuestaTexto =
           `${introParcial}` +
           `${lineasDisponibles.join('\n')}\n\n` +

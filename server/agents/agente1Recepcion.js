@@ -271,9 +271,9 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       !item.ultimaSincronizacionCatalogo
     ) {
       return (
-        `📦 **¡Sí, hay stock en Santiago (bodega propia)!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+        `📦 **¡Sí, tenemos stock disponible (bodega propia)!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
           vehStr || 'vehículo'
-        }**.\n` +
+        }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
         `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
       );
     }
@@ -291,17 +291,17 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       if (diffMs <= 3 * 3600000) {
         const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;
         return (
-          `📦 **¡Sí, hay stock en Santiago!** Actualizado hace **${txtEdad}** (última sincronización de catálogo), quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          `📦 **¡Sí, tenemos stock disponible (actualizado hace ${txtEdad})!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
             vehStr || 'vehículo'
-          }**.\n` +
+          }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
           `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
         );
       }
       if (diffMs <= 12 * 3600000) {
         return (
-          `📦 Según la última actualización de bodega (**hace ${hrs} h**), figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          `📦 **Stock disponible — stock según última actualización (hace ${hrs} h), te lo confirmamos al retirar:** figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
             vehStr || 'vehículo'
-          }**; te lo confirmamos al retirar.\n` +
+          }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
           `👉 Puedes revisarlo y reservarlo en el link: ${item.urlProductoWoo}`
         );
       }

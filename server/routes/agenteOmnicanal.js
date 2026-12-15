@@ -3973,6 +3973,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
+  const ahoraMsEfectivo = sesion?.ahoraReferenciaIso
+    ? new Date(sesion.ahoraReferenciaIso).getTime()
+    : Date.now();
+  const ultimaSyncEfectiva =
+    sesion?.ultimaSincronizacionCatalogoOverride !== undefined
+      ? sesion.ultimaSincronizacionCatalogoOverride
+      : undefined;
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 (REGLAS + GEMINI 2.5 FLASH) ───
   const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
@@ -4603,8 +4610,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
     todasReglas,
     itemsInventario,
     indiceFitmentFrp,
-    ultimaSincronizacionCatalogo,
+    ultimaSincronizacionCatalogo: ultimaSyncCache,
   } = await obtenerCatalogoEInteligenciaCacheada();
+  const ultimaSincronizacionCatalogo =
+    ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
@@ -5658,11 +5667,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
           anioHasta: Number(item.anioHasta || 0) || null,
           anioVehiculoCotizado: Number(vehiculo?.anio || 0) || null,
           subConsultaResumen: sub.resumenRepuesto,
-          ultimaIngestaAiloo: item.ultimaIngestaAiloo || item.updatedAt || null,
+          ultimaIngestaAiloo:
+            ultimaSyncEfectiva !== undefined
+              ? ultimaSyncEfectiva
+              : item.nodoAilooId === 'soluparts'
+              ? item.ultimaIngestaAiloo || item.updatedAt || null
+              : item.ultimaIngestaAiloo || null,
           ultimaSincronizacionCatalogo:
             item.nodoAilooId === 'soluparts'
-              ? ultimaSincronizacionCatalogo || item.ultimaIngestaAiloo || null
-              : item.updatedAt || ultimaSincronizacionCatalogo || null,
+              ? ultimaSincronizacionCatalogo ||
+                (ultimaSyncEfectiva === undefined ? item.ultimaIngestaAiloo : null) ||
+                null
+              : null,
         });
       }
 
@@ -5839,6 +5855,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         marcaVehiculo: vehiculo?.marca || '',
         motorVehiculo: vehiculo?.motor || '',
         ultimaSincronizacionCatalogo,
+        ahoraMs: ahoraMsEfectivo,
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -6062,6 +6079,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
           notaAprendida: '',
           comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
           ultimaSincronizacionCatalogo,
+          ahoraMs: ahoraMsEfectivo,
         });
         respuestaTexto =
           `${cotizacionBase}\n\n` +
@@ -6198,7 +6216,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
             c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
           const txtUnidades =
             stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
-          const frescura = calcularFrescuraStockItem(c, { ultimaSincronizacionCatalogo });
+          const frescura = calcularFrescuraStockItem(c, {
+            ultimaSincronizacionCatalogo,
+            ahoraMs: ahoraMsEfectivo,
+          });
           if (frescura.requiereConfirmacionEquipo) {
             algunItemParcialDesactualizadoMas12h = true;
           }

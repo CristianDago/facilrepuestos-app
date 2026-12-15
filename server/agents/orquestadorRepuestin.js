@@ -47,22 +47,58 @@ export {
 /**
  * Calcula la frescura real del stock a partir de la última sincronización exitosa
  * (`ultimaSincronizacionCatalogo` del nodo o `ultimaIngestaAiloo` del ítem):
- *  - Hasta 3 h: `validado hace X min` (o `validado hace X h`).
+ *  - Ítems de bodega propia / local (`FRP-LOC-*`, `FRP-OWN-*`, `FRP-OLI-*`, `stock_propio`): no heredan
+ *    la edad de la sincronización Ailoo; si no traen timestamp de sincronización Ailoo, muestran stock directo de bodega propia.
+ *  - Hasta 3 h: `actualizado hace X min` (o `actualizado hace X h`).
  *  - Entre 3 y 12 h: `stock según última actualización (hace X h), te lo confirmamos al retirar`.
- *  - Más de 12 h (o sin timestamp válido): no afirma el stock como seguro (`sujeto a confirmación con nuestro equipo`)
+ *  - Más de 12 h (o sin timestamp válido en ítem Ailoo): no afirma el stock como seguro (`sujeto a confirmación con nuestro equipo`)
  *    y activa `requiereConfirmacionEquipo = true`.
  */
 export function calcularFrescuraStockItem(
   item = {},
   { ultimaSincronizacionCatalogo = null, ahoraMs = Date.now() } = {}
 ) {
-  const tsIso =
-    ultimaSincronizacionCatalogo ||
-    item?.ultimaSincronizacionCatalogo ||
-    item?.ultimaIngestaAiloo ||
-    item?.updatedAt ||
-    item?.actualizadoEn ||
-    null;
+  const skuUpper = String(item?.skuPublicoFrp || item?.codigo || '').toUpperCase();
+  const origenLower = String(item?.origen || item?.origenDatos || '').toLowerCase();
+  const esBodegaPropiaOLocal =
+    !esItemSoluparts(item) &&
+    (skuUpper.startsWith('FRP-LOC-') ||
+      skuUpper.startsWith('FRP-OWN-') ||
+      skuUpper.startsWith('FRP-OLI-') ||
+      skuUpper.startsWith('FRP-PRO-') ||
+      origenLower === 'stock_propio' ||
+      origenLower === 'portal_proveedor_local' ||
+      origenLower === 'bodega_local');
+
+  if (
+    esBodegaPropiaOLocal &&
+    !item?.ultimaIngestaAiloo &&
+    !item?.ultimaSincronizacionCatalogo
+  ) {
+    return {
+      tramo: 'bodega_propia_directa',
+      edadMinutos: null,
+      edadHoras: null,
+      requiereConfirmacionEquipo: false,
+      etiquetaParentesis: 'bodega propia',
+      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
+        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
+        return `  📦 **Stock en ${etiquetaZona} (bodega propia):** ${txtUnidades}${sufijo}\n`;
+      },
+    };
+  }
+
+  const tsIso = esItemSoluparts(item)
+    ? ultimaSincronizacionCatalogo ||
+      item?.ultimaSincronizacionCatalogo ||
+      item?.ultimaIngestaAiloo ||
+      item?.updatedAt ||
+      item?.actualizadoEn ||
+      null
+    : item?.ultimaSincronizacionCatalogo ||
+      item?.ultimaIngestaAiloo ||
+      ultimaSincronizacionCatalogo ||
+      null;
 
   const tsMs = tsIso ? new Date(tsIso).getTime() : NaN;
   if (!Number.isFinite(tsMs) || tsMs <= 0) {
@@ -89,7 +125,7 @@ export function calcularFrescuraStockItem(
       : `hace ${horasRedondeadas} h`;
 
   if (diffMs <= 3 * 3600000) {
-    const etiquetaParentesis = `validado ${textoTiempo}`;
+    const etiquetaParentesis = `actualizado ${textoTiempo}`;
     return {
       tramo: 'hasta_3h',
       edadMinutos,

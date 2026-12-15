@@ -253,6 +253,30 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       stockReal === 1
         ? '1 unidad disponible (¡última unidad!)'
         : `${stockReal} unidades disponibles`;
+    const skuUpper = String(item.skuPublicoFrp || item.codigo || '').toUpperCase();
+    const origenLower = String(item.origen || item.origenDatos || '').toLowerCase();
+    const esBodegaPropiaOLocal =
+      !skuUpper.startsWith('FRP-SOL-') &&
+      item.nodoAilooId !== 'soluparts' &&
+      (skuUpper.startsWith('FRP-LOC-') ||
+        skuUpper.startsWith('FRP-OWN-') ||
+        skuUpper.startsWith('FRP-OLI-') ||
+        skuUpper.startsWith('FRP-PRO-') ||
+        origenLower === 'stock_propio' ||
+        origenLower === 'portal_proveedor_local' ||
+        origenLower === 'bodega_local');
+    if (
+      esBodegaPropiaOLocal &&
+      !item.ultimaIngestaAiloo &&
+      !item.ultimaSincronizacionCatalogo
+    ) {
+      return (
+        `📦 **¡Sí, hay stock en Santiago (bodega propia)!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          vehStr || 'vehículo'
+        }**.\n` +
+        `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
+      );
+    }
     const tsRef =
       item.ultimaSincronizacionCatalogo ||
       item.ultimaIngestaAiloo ||
@@ -267,7 +291,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       if (diffMs <= 3 * 3600000) {
         const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;
         return (
-          `📦 **¡Sí, hay stock en Santiago!** Validado hace **${txtEdad}** (última actualización de bodega), quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          `📦 **¡Sí, hay stock en Santiago!** Actualizado hace **${txtEdad}** (última sincronización de catálogo), quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
             vehStr || 'vehículo'
           }**.\n` +
           `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`

@@ -743,22 +743,50 @@ export function clasificarIntencionConversacional({
  * - vehículo mencionado o corregido
  * - comuna o modalidad de entrega si la mencionó en el mismo turno
  */
+export function obtenerModoGeminiComponente(nombreEnv = '') {
+  const raw = String(process.env[nombreEnv] || 'off')
+    .trim()
+    .toLowerCase();
+  if (raw === 'on' || raw === 'shadow') return raw;
+  return 'off';
+}
+
 export async function entenderTurnoClienteConGeminiAgente1({
   textoCliente = '',
   sesion = {},
   vehiculoActual = null,
 }) {
+  const modoNlu = obtenerModoGeminiComponente('GEMINI_NLU_MODO');
+  if (modoNlu === 'off') return null;
+
   const limpio = String(textoCliente || '').trim();
   if (!limpio || limpio.length < 2) return null;
 
+  const modeloNlu = 'gemini-2.5-flash';
+  const regionNlu = 'global';
   try {
     const client = await googleAuth.getClient();
     const tokenRes = await client.getAccessToken();
     const accessToken = tokenRes?.token;
-    if (!accessToken) return null;
+    if (!accessToken) {
+      console.warn(
+        JSON.stringify({
+          evento: 'gemini_vertex_error',
+          componente: 'GEMINI_NLU',
+          proyecto: GCP_PROJECT,
+          region: regionNlu,
+          modelo: modeloNlu,
+          codigoHttp: 'NO_AUTH_TOKEN',
+        })
+      );
+      return null;
+    }
 
     const cfgAgentes = await obtenerConfiguracionAgentesIA().catch(() => null);
-    const instAgente1 = cfgAgentes?.agentes?.agente1?.instrucciones || '';
+    const instAgente1 =
+      cfgAgentes?.agentes?.agente1_recepcion?.instrucciones ||
+      cfgAgentes?.agentes?.agente1?.instrucciones ||
+      '';
 
     const ultimosMensajes = (sesion.mensajes || [])
       .slice(-6)
@@ -800,7 +828,7 @@ ${ultimosMensajes || 'Sin mensajes previos'}
 MENSAJE ACTUAL DEL CLIENTE:
 "${limpio}"`;
 
-    const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/gemini-2.5-flash:generateContent`;
+    const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/${regionNlu}/publishers/google/models/${modeloNlu}:generateContent`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5500);
     const resp = await fetch(url, {
@@ -821,7 +849,19 @@ MENSAJE ACTUAL DEL CLIENTE:
       signal: controller.signal,
     });
     clearTimeout(timer);
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      console.warn(
+        JSON.stringify({
+          evento: 'gemini_vertex_error',
+          componente: 'GEMINI_NLU',
+          proyecto: GCP_PROJECT,
+          region: regionNlu,
+          modelo: modeloNlu,
+          codigoHttp: resp.status,
+        })
+      );
+      return null;
+    }
     const data = await resp.json();
     const txt = (data?.candidates?.[0]?.content?.parts || [])
       .filter((p) => !p.thought && p.text)
@@ -830,7 +870,18 @@ MENSAJE ACTUAL DEL CLIENTE:
       .trim();
     if (!txt) return null;
     return JSON.parse(txt);
-  } catch {
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        evento: 'gemini_vertex_error',
+        componente: 'GEMINI_NLU',
+        proyecto: GCP_PROJECT,
+        region: regionNlu,
+        modelo: modeloNlu,
+        codigoHttp: 'EXCEPTION',
+        error: err?.name || 'Error',
+      })
+    );
     return null;
   }
 }
@@ -917,6 +968,10 @@ export async function redactarRespuestaConGeminiLuna({
   forzarGemini = false,
   tieneNotaTecnica = false,
 }) {
+  const modoRedactor = obtenerModoGeminiComponente('GEMINI_REDACTOR_MODO');
+  if (modoRedactor === 'off') {
+    return respuestaFallback;
+  }
   if (
     !requiereRedaccionConGemini({
       textoCliente,
@@ -1026,8 +1081,29 @@ ${bloqueContextoEditablePortal ? `\nDIRECTRICES DE SUBAGENTES ACTIVOS:\n${bloque
           resp = intento;
           break;
         }
-      } catch {
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_REDACTOR',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: intento.status,
+          })
+        );
+      } catch (errIntento) {
         clearTimeout(timeoutId);
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_REDACTOR',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: 'EXCEPTION',
+            error: errIntento?.name || 'Error',
+          })
+        );
       }
     }
 
@@ -1052,9 +1128,23 @@ ${bloqueContextoEditablePortal ? `\nDIRECTRICES DE SUBAGENTES ACTIVOS:\n${bloque
       return respuestaFallback;
     }
 
+    if (modoRedactor === 'shadow') {
+      return respuestaFallback;
+    }
+
     return textoGenerado;
   } catch (err) {
-    console.warn('[LunaConversacional] Usando respuesta determinística de respaldo:', err.message);
+    console.warn(
+      JSON.stringify({
+        evento: 'gemini_vertex_error',
+        componente: 'GEMINI_REDACTOR',
+        proyecto: GCP_PROJECT,
+        region: 'global',
+        modelo: GEMINI_MODEL,
+        codigoHttp: 'EXCEPTION',
+        error: err?.name || 'Error',
+      })
+    );
     return respuestaFallback;
   }
 }

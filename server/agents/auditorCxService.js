@@ -236,12 +236,26 @@ export async function auditarSesionProfundaConGeminiCx(sesion = {}) {
   const baseAudit = evaluarSesionCxDeterministica(sesion);
   const mensajes = Array.isArray(sesion.mensajes) ? sesion.mensajes : [];
   if (mensajes.length === 0) return baseAudit;
+  const modoAuditor = String(process.env.GEMINI_AUDITOR_MODO || 'off').trim().toLowerCase();
+  if (modoAuditor === 'off') return baseAudit;
 
   try {
     const client = await googleAuth.getClient();
     const tokenRes = await client.getAccessToken();
     const accessToken = tokenRes?.token;
-    if (!accessToken) return baseAudit;
+    if (!accessToken) {
+      console.warn(
+        JSON.stringify({
+          evento: 'gemini_vertex_error',
+          componente: 'GEMINI_AUDITOR',
+          proyecto: GCP_PROJECT,
+          region: 'global',
+          modelo: 'gemini-4.0-neon',
+          codigoHttp: 'NO_AUTH_TOKEN',
+        })
+      );
+      return baseAudit;
+    }
 
     const cfgAgentes = await obtenerConfiguracionAgentesIA().catch(() => null);
     const modeloPreferido = cfgAgentes?.modeloGlobalPreferido || 'gemini-4.0-neon';
@@ -318,8 +332,28 @@ Responde ÚNICAMENTE con un objeto JSON válido:
           resp = r;
           break;
         }
-      } catch {
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_AUDITOR',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: r.status,
+          })
+        );
+      } catch (errFetch) {
         clearTimeout(tId);
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_AUDITOR',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: errFetch?.name === 'AbortError' ? 'TIMEOUT' : 'FETCH_ERROR',
+          })
+        );
       }
     }
 
@@ -333,6 +367,12 @@ Responde ÚNICAMENTE con un objeto JSON válido:
     if (!rawText) return baseAudit;
 
     const parsed = JSON.parse(rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim());
+    if (modoAuditor === 'shadow') {
+      return {
+        ...baseAudit,
+        shadowGeminiAudit: parsed,
+      };
+    }
     const scoreFinal =
       typeof parsed.scoreCx === 'number'
         ? Math.max(10, Math.min(100, Math.round(parsed.scoreCx)))

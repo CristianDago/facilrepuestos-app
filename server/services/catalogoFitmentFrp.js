@@ -841,7 +841,14 @@ export async function seleccionarPiezaConGeminiSobreCatalogoVehiculo({
   textoCliente = '',
   vehiculo = null,
   piezasDelVehiculo = [],
+  forzarEjecucion = false,
 }) {
+  const modoSelector = String(process.env.GEMINI_SELECTOR_MODO || 'off')
+    .trim()
+    .toLowerCase();
+  if (!forzarEjecucion && modoSelector === 'off') {
+    return null;
+  }
   if (!Array.isArray(piezasDelVehiculo) || piezasDelVehiculo.length === 0) {
     return null;
   }
@@ -895,55 +902,93 @@ REGLAS ESTRICTAS (NO SE ROMPEN):
 
     for (const proj of proyectos) {
       const url = `https://aiplatform.googleapis.com/v1/projects/${proj}/locations/global/publishers/google/models/gemini-2.5-flash:generateContent`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `[MENSAJE COMPLETO DEL CLIENTE]:\n${textoCliente}\n\n[CATÁLOGO CON STOCK PARA ${vehTxt}]:\n${listaCatalogoTxt}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 256,
-            thinkingConfig: { thinkingBudget: 0 },
-            responseMimeType: 'application/json',
-            responseSchema: schema,
+      let resp = null;
+      try {
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
           },
-        }),
-        signal: AbortSignal.timeout(7000),
-      }).catch(() => null);
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `[MENSAJE COMPLETO DEL CLIENTE]:\n${textoCliente}\n\n[CATÁLOGO CON STOCK PARA ${vehTxt}]:\n${listaCatalogoTxt}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 256,
+              thinkingConfig: { thinkingBudget: 0 },
+              responseMimeType: 'application/json',
+              responseSchema: schema,
+            },
+          }),
+          signal: AbortSignal.timeout(7000),
+        });
+      } catch (errFetch) {
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_SELECTOR',
+            proyecto: proj,
+            region: 'global',
+            modelo: 'gemini-2.5-flash',
+            codigoHttp: 'EXCEPTION',
+            error: errFetch?.name || 'Error',
+          })
+        );
+        continue;
+      }
 
-      if (resp && resp.ok) {
-        const data = await resp.json();
-        const rawText = (data?.candidates?.[0]?.content?.parts || [])
-          .filter((p) => !p.thought && p.text)
-          .map((p) => p.text)
-          .join('')
-          .trim();
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          if (Array.isArray(parsed.skusSeleccionados)) {
-            return {
-              skusSeleccionados: parsed.skusSeleccionados,
-              sinStockConfirmado: parsed.skusSeleccionados.length === 0,
-            };
-          }
+      if (!resp.ok) {
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_SELECTOR',
+            proyecto: proj,
+            region: 'global',
+            modelo: 'gemini-2.5-flash',
+            codigoHttp: resp.status,
+          })
+        );
+        continue;
+      }
+
+      const data = await resp.json();
+      const rawText = (data?.candidates?.[0]?.content?.parts || [])
+        .filter((p) => !p.thought && p.text)
+        .map((p) => p.text)
+        .join('')
+        .trim();
+      if (rawText) {
+        const parsed = JSON.parse(rawText);
+        if (Array.isArray(parsed.skusSeleccionados)) {
+          return {
+            skusSeleccionados: parsed.skusSeleccionados,
+            sinStockConfirmado: parsed.skusSeleccionados.length === 0,
+          };
         }
       }
     }
-  } catch {
-    // Fallback silencioso
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        evento: 'gemini_vertex_error',
+        componente: 'GEMINI_SELECTOR',
+        proyecto: GCP_PROJECT_DEFAULT,
+        region: 'global',
+        modelo: 'gemini-2.5-flash',
+        codigoHttp: 'EXCEPTION',
+        error: err?.name || 'Error',
+      })
+    );
   }
   return null;
 }

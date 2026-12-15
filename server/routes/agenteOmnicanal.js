@@ -46,6 +46,7 @@ import {
 import { sincronizarTodosLosNodosAiloo } from '../services/ailooCatalogSync.js';
 import {
   obtenerContextoHoraChile,
+  obtenerModoGeminiComponente,
   calcularMinutosInactividadSesion,
   clasificarIntencionConversacional,
   contieneRepuestoRealOCodigo,
@@ -3917,8 +3918,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
     clasificacion.repuestoCombinado = repuestoPendienteSesionEfectivo;
   }
   let nluGeminiCrudo = null;
+  let geminiDisponibleTurno = false;
+  const modoNluGemini = obtenerModoGeminiComponente('GEMINI_NLU_MODO');
   // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
   if (
+    modoNluGemini !== 'off' &&
     modoForzado === 'auto' &&
     String(textoBruto || '').trim().split(/\s+/).length >= 3 &&
     (analisisNegacionTurno.esFraseCorrectiva ||
@@ -3933,6 +3937,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
     });
     nluGeminiCrudo = nluGemini || null;
     if (nluGemini) {
+      geminiDisponibleTurno = true;
+    }
+    if (nluGemini && modoNluGemini === 'on') {
       if (Array.isArray(nluGemini.repuestoBuscado?.palabrasExcluidas)) {
         for (const ex of nluGemini.repuestoBuscado.palabrasExcluidas) {
           const exUp = String(ex || '').trim().toUpperCase();
@@ -4422,6 +4429,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         intencionConversacional: clasificacion.tipo,
         vehiculoDetectado: vehiculo,
         nluGemini: nluGeminiCrudo,
+        geminiDisponible: geminiDisponibleTurno,
         reglasConocimientoAplicadas: [],
         candidatosInventario: pideFotoEnMensaje ? carritoActual : [],
         escalamientoCreado: null,
@@ -5298,8 +5306,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
             })
           : [];
 
+      const modoSelectorGemini = obtenerModoGeminiComponente('GEMINI_SELECTOR_MODO');
       const [seleccionNativaFrp, consultaCopiloto] = await Promise.all([
-        piezasVehiculoIndice.length > 0
+        modoSelectorGemini !== 'off' && piezasVehiculoIndice.length > 0
           ? seleccionarPiezaConGeminiSobreCatalogoVehiculo({
               textoCliente: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
               vehiculo,
@@ -5313,6 +5322,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
           itemsInventario,
         }),
       ]);
+      if (seleccionNativaFrp) {
+        geminiDisponibleTurno = true;
+      }
       trazaSeleccionGeminiSub = seleccionNativaFrp || null;
       trazaCerebroLunaSub = consultaCopiloto
         ? {
@@ -5325,7 +5337,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
         : null;
 
       const itemsNativosSeleccionados =
-        seleccionNativaFrp && Array.isArray(seleccionNativaFrp.skusSeleccionados) && seleccionNativaFrp.skusSeleccionados.length > 0
+        modoSelectorGemini === 'on' &&
+        seleccionNativaFrp &&
+        Array.isArray(seleccionNativaFrp.skusSeleccionados) &&
+        seleccionNativaFrp.skusSeleccionados.length > 0
           ? seleccionNativaFrp.skusSeleccionados
               .map((skuSel) =>
                 itemsInventario.find(
@@ -6119,6 +6134,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       intencionConversacional: 'BUSQUEDA_CATALOGO',
       vehiculoDetectado: vehiculo,
       nluGemini: nluGeminiCrudo,
+      geminiDisponible: geminiDisponibleTurno,
       subConsultasDetectadas: subConsultas.map((s) => s.resumenRepuesto),
       conteoFilasTrasFiltroVehiculo: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroVehiculo ?? 0,
       conteoFilasTrasFiltroPalabras: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroPalabras ?? 0,

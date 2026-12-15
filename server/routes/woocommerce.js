@@ -52,7 +52,7 @@ const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 // 1) Cloud Scheduler con token OIDC verificado de Google (sin secretos: audiencia = URL del servicio, email = scheduler-sync-ailoo@facilrepuestos-prod.iam.gserviceaccount.com)
 // 2) Header X-Sync-Key con el secreto del servidor (retrocompatibilidad)
 // 3) Un admin o proveedor logueado en el sistema → botón "Sincronizar ahora" (Firebase Auth normal)
-async function requireSyncAccess(req, res, next) {
+export async function requireSyncAccess(req, res, next) {
   const key = req.headers['x-sync-key'];
   if (key && process.env.DRMOTORS_SYNC_SECRET && key === process.env.DRMOTORS_SYNC_SECRET) {
     return next();
@@ -62,8 +62,12 @@ async function requireSyncAccess(req, res, next) {
   if (authHeader.startsWith('Bearer ')) {
     const bearerToken = authHeader.slice('Bearer '.length).trim();
     if (bearerToken && !bearerToken.startsWith('dev-token:')) {
+      const verifyFn =
+        typeof req.oidcVerifyIdTokenOverride === 'function'
+          ? req.oidcVerifyIdTokenOverride
+          : (opts) => oidcClient.verifyIdToken(opts);
       try {
-        const ticket = await oidcClient.verifyIdToken({
+        const ticket = await verifyFn({
           idToken: bearerToken,
           audience: SCHEDULER_OIDC_ALLOWED_AUDIENCES,
         });
@@ -78,8 +82,12 @@ async function requireSyncAccess(req, res, next) {
           req.oidcServiceAccount = emailClaim;
           return next();
         }
+        return res.status(403).json({
+          success: false,
+          error: 'Cuenta de servicio OIDC no autorizada para sincronización',
+        });
       } catch {
-        // Si no es un token OIDC de Cloud Scheduler, continuar con verificación Firebase Auth normal
+        // Si no es un token OIDC válido de Google, continuar con verificación Firebase Auth normal
       }
     }
   }

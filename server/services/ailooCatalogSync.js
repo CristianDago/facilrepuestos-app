@@ -590,12 +590,40 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
  * - Marca `needsWooSync: true` únicamente en los documentos con cambios reales.
  */
 export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = {}) {
+  const inicioMs = Date.now();
   const nodoDoc = await db.collection('nodos_ailoo').doc(nodoId).get();
   if (!nodoDoc.exists) {
     throw new Error(`El nodo Ailoo "${nodoId}" no está registrado en nodos_ailoo.`);
   }
 
   const nodo = { id: nodoDoc.id, ...nodoDoc.data() };
+  const tieneVistaConfigurada = Boolean(
+    nodo.projectId &&
+      (nodo.datasetId || nodo.id === 'soluparts') &&
+      (nodo.tablaCatalogo || nodo.vistaCatalogo)
+  );
+  if (
+    nodo.activo === false ||
+    !tieneVistaConfigurada ||
+    process.env.AILOO_BQ_LIVE !== 'true'
+  ) {
+    return {
+      nodoId: nodo.id,
+      nombreNodo: nodo.nombre,
+      prefijoSku: nodo.prefijoSku,
+      margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+      vistaOrigen: null,
+      modoOrigen: 'omitido_sin_origen_activo',
+      omitido: true,
+      totalLeidos: 0,
+      nuevos: 0,
+      actualizados: 0,
+      agotados: 0,
+      sinCambiosOmitidos: 0,
+      itemsConDelta: [],
+    };
+  }
+
   const origen = await obtenerCatalogoDesdeOrigenAiloo(nodo);
   const ahora = new Date().toISOString();
 
@@ -817,6 +845,7 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
 
   await flushBatch();
 
+  const duracionMs = Math.max(0, Date.now() - inicioMs);
   await db.collection('nodos_ailoo').doc(nodo.id).update({
     ultimaSincronizacionCatalogo: ahora,
     ultimoError: null,
@@ -827,8 +856,24 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       agotados,
       sinCambiosOmitidos,
       modoOrigen: origen.modoOrigen,
+      duracionMs,
     },
   });
+
+  console.log(
+    JSON.stringify({
+      evento: 'sync_catalogo_ok',
+      nodoId: nodo.id,
+      vistaOrigen: origen.vistaOrigen,
+      totalLeidos: origen.items.length,
+      nuevos,
+      actualizados,
+      agotados,
+      sinCambiosOmitidos,
+      duracion: duracionMs,
+      timestamp: ahora,
+    })
+  );
 
   return {
     nodoId: nodo.id,
@@ -842,6 +887,7 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
     actualizados,
     agotados,
     sinCambiosOmitidos,
+    duracion: duracionMs,
     itemsConDelta,
     sincronizadoEn: ahora,
   };
@@ -852,6 +898,21 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
  * Global Repuestos queda excluido como nodo Ailoo/ERP interno ya que opera por cotización WhatsApp en la Mesa de Abastecimiento.
  */
 export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
+  // Si AILOO_BQ_LIVE no está activo, no evaluar nodos ni disparar falsos sync_catalogo_fallo
+  if (process.env.AILOO_BQ_LIVE !== 'true') {
+    return {
+      totalNodos: 0,
+      totalLeidos: 0,
+      totalNuevos: 0,
+      totalActualizados: 0,
+      totalAgotados: 0,
+      totalSinCambiosOmitidos: 0,
+      nodos: [],
+      omitidoMotivo: 'AILOO_BQ_LIVE no activo',
+      sincronizadoEn: new Date().toISOString(),
+    };
+  }
+
   // Eliminar cualquier nodo 'global' residual en nodos_ailoo
   await db.collection('nodos_ailoo').doc('global').delete().catch(() => null);
 
@@ -874,7 +935,14 @@ export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
   }
   const nodos = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
-    .filter(n => n.activo !== false && n.id !== 'global');
+    .filter(
+      n =>
+        n.activo !== false &&
+        n.id !== 'global' &&
+        Boolean(n.projectId) &&
+        Boolean(n.datasetId || n.id === 'soluparts') &&
+        Boolean(n.tablaCatalogo || n.vistaCatalogo)
+    );
 
   const resultados = [];
   for (const nodo of nodos) {

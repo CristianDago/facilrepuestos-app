@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../config/firebase.js';
-import { requireAuth, requireAdmin, requireAuthOrLector, ROL_LECTOR_DRPARTES } from '../middleware/auth.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { eliminarProductoDeWooCommerce, sincronizarInventarioConWooCommerce } from '../services/woocommerceSync.js';
 
 // Dispara sincronización incremental (Delta) con WooCommerce automáticamente cuando las credenciales reales están activas
@@ -54,35 +54,6 @@ function resolverProveedor(item, { porId, porNombre }) {
   if (item.proveedorId && porId.has(item.proveedorId)) return porId.get(item.proveedorId);
   if (item.proveedor) return porNombre.get(norm(item.proveedor)) || null;
   return null;
-}
-
-// Vista de SOLO LECTURA para la integración de DrPartes. Lista blanca de campos:
-// nunca precioCompra, stockReservado, stockMinimo ni datos de contacto de nadie.
-function itemParaLector(doc, proveedor) {
-  const d = doc.data();
-  const disponible = round2(Math.max(0, (d.stock || 0) - (d.stockReservado || 0)));
-  return {
-    id:                doc.id,
-    proveedorId:       proveedor.id,
-    proveedorNombre:   proveedor.nombre,
-    nombre:            d.nombre,
-    codigo:            d.codigo || '',
-    codigoProducto:    d.codigoProducto || '',
-    fabricante:        d.fabricante || '',
-    equivalencias:     d.equivalencias || [],
-    categoria:         d.categoria,
-    tipoPieza:         d.tipoPieza || '',
-    posicion:          d.posicion || 'NO APLICA',
-    lado:              d.lado || 'NO APLICA',
-    marcasCompatibles: d.marcasCompatibles || [],
-    anioDesde:         d.anioDesde || null,
-    anioHasta:         d.anioHasta || null,
-    precioVenta:       d.precioVenta || 0,
-    unidad:            d.unidad || 'UNIDAD',
-    disponible,
-    enStock:           disponible > 0,
-    imagenUrl:         d.imagenUrl || '',
-  };
 }
 
 // Verifica si un ítem del inventario pertenece al proveedor/tienda ERP autenticado.
@@ -153,25 +124,12 @@ function vistaParaProveedor(item, user = null) {
 }
 
 // GET /api/inventario
-router.get('/', requireAuthOrLector, async (req, res, next) => {
+router.get('/', requireAuth, async (req, res, next) => {
   try {
     await limpiarReservasMostradorExpiradas();
     const snap = await db.collection('inventario')
       .orderBy('createdAt', 'desc')
       .get();
-
-    // Rol lector_drpartes: inventario de TODOS los proveedores activos, solo lectura
-    // y con lista blanca de campos. Los ítems propios del taller (sin proveedor)
-    // y los de proveedores inactivos o inexistentes nunca se incluyen.
-    if (req.user?.rol === ROL_LECTOR_DRPARTES) {
-      const provs = await cargarProveedores();
-      const data = [];
-      for (const doc of snap.docs) {
-        const prov = resolverProveedor(doc.data(), provs);
-        if (prov && prov.activo) data.push(itemParaLector(doc, prov));
-      }
-      return res.json({ success: true, data });
-    }
 
     let items = snap.docs
       .map(doc => ({

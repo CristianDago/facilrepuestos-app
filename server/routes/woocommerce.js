@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
+import { OAuth2Client } from 'google-auth-library';
 import { db } from '../config/firebase.js';
 import {
   requireAuth,
@@ -28,17 +29,61 @@ import {
 import { confirmarPagoWordPressPorWhatsapp } from '../agents/agente5CajeroYWebhookWoo.js';
 
 const router = Router();
+const oidcClient = new OAuth2Client();
+
+const SCHEDULER_OIDC_ALLOWED_EMAILS = new Set([
+  'scheduler-sync-ailoo@facilrepuestos-prod.iam.gserviceaccount.com',
+  ...(process.env.SYNC_OIDC_SERVICE_ACCOUNT_EMAIL
+    ? [String(process.env.SYNC_OIDC_SERVICE_ACCOUNT_EMAIL).trim().toLowerCase()]
+    : []),
+]);
+
+const SCHEDULER_OIDC_ALLOWED_AUDIENCES = [
+  'https://facilrepuestos-api-pr2w3ogrsq-tl.a.run.app',
+  'https://facilrepuestos-api-pr2w3ogrsq-tl.a.run.app/api/woocommerce/sync-ailoo',
+  'https://facilrepuestos-api-271258776702.southamerica-west1.run.app',
+  'https://facilrepuestos-api-271258776702.southamerica-west1.run.app/api/woocommerce/sync-ailoo',
+  ...(process.env.SYNC_OIDC_AUDIENCE ? [String(process.env.SYNC_OIDC_AUDIENCE).trim()] : []),
+];
 
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-// Permite disparar el sync de dos formas:
-// 1) Cloud Scheduler (automático) → header X-Sync-Key con el secreto del servidor
-// 2) Un admin logueado en el sistema → botón "Sincronizar ahora" (Firebase Auth normal)
-function requireSyncAccess(req, res, next) {
+// Permite disparar el sync de tres formas:
+// 1) Cloud Scheduler con token OIDC verificado de Google (sin secretos: audiencia = URL del servicio, email = scheduler-sync-ailoo@facilrepuestos-prod.iam.gserviceaccount.com)
+// 2) Header X-Sync-Key con el secreto del servidor (retrocompatibilidad)
+// 3) Un admin o proveedor logueado en el sistema → botón "Sincronizar ahora" (Firebase Auth normal)
+async function requireSyncAccess(req, res, next) {
   const key = req.headers['x-sync-key'];
   if (key && process.env.DRMOTORS_SYNC_SECRET && key === process.env.DRMOTORS_SYNC_SECRET) {
     return next();
   }
+
+  const authHeader = String(req.headers.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    const bearerToken = authHeader.slice('Bearer '.length).trim();
+    if (bearerToken && !bearerToken.startsWith('dev-token:')) {
+      try {
+        const ticket = await oidcClient.verifyIdToken({
+          idToken: bearerToken,
+          audience: SCHEDULER_OIDC_ALLOWED_AUDIENCES,
+        });
+        const payload = ticket.getPayload();
+        const emailClaim = String(payload?.email || '').toLowerCase();
+        const issClaim = String(payload?.iss || '');
+        if (
+          payload?.email_verified === true &&
+          (issClaim === 'https://accounts.google.com' || issClaim === 'accounts.google.com') &&
+          SCHEDULER_OIDC_ALLOWED_EMAILS.has(emailClaim)
+        ) {
+          req.oidcServiceAccount = emailClaim;
+          return next();
+        }
+      } catch {
+        // Si no es un token OIDC de Cloud Scheduler, continuar con verificación Firebase Auth normal
+      }
+    }
+  }
+
   // Permitir a administradores y proveedores autenticados disparar la sincronización hacia WooCommerce
   return requireAuth(req, res, () => {
     if (req.user?.rol === 'admin' || req.user?.rol === 'proveedor') {

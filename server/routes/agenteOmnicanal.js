@@ -308,10 +308,9 @@ async function registrarLeadCrmWhatsapp({
   datosCliente = null,
 }) {
   try {
-    // Nunca escribir en clientes_wsp_crm para sesiones de prueba web_cliente, sesiones demo o teléfonos ficticios +5690000*
+    // Nunca escribir en clientes_wsp_crm para sesiones de auditoría/demo o teléfonos ficticios +5690000*
     const telCheck = String(sesion.clienteTelefono || '').replace(/[^\d+]/g, '');
     if (
-      sesion.canal === 'web_cliente' ||
       String(sesion.id || '').startsWith('audit-') ||
       String(sesion.id || '').startsWith('ses-omni-demo') ||
       /^\+?5690000\d{4}$/.test(telCheck)

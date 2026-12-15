@@ -1237,11 +1237,11 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bBYD\s+AUTO\b/gi, 'BYD'],
     [/\bGREAT\s+WALL\s+([3567])\b/gi, 'GREAT WALL WINGLE $1'],
     [/\bWINGLE\s*([3567])\b/gi, 'WINGLE $1'],
-    [/\bMG\s*(3|5|6|350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
+    [/\bMG\s*\.?\s*(3|5|6|350|360|550|750|GS|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
     [/\bTIGGO\s*([234578])\b/gi, 'TIGGO $1'],
     [/\bARRIZO\s*([357])\b/gi, 'ARRIZO $1'],
     // Colapsar modelos alfanuméricos escritos con espacio intermedio (ej. "AX 5" -> "AX5", "CS 35" -> "CS35", "X 55" -> "X55", "JS 4" -> "JS4")
-    [/\b(AX|SX|CS|CX|JS|GS|EC|BJ|EU|CM|CV|DF|FT|RX|GX|EX)\s+(\d{1,3})\b/gi, '$1$2'],
+    [/\b(AX|SX|CS|CX|JS|GS|EC|BJ|EU|CM|CV|DF|FT|RX|GX|EX)\s+(\d{1,3})(?!\.\d)\b/gi, '$1$2'],
     [/\bA\s+(30|137|500)\b/gi, 'A$1'],
     [/\b([JSXCHVGTMK])\s+(\d{1,3})\b/gi, '$1$2'],
     [/\b(CHERY|CHANGAN|JAC|DFM|DFSK|BAIC|BYD|LIFAN|MAXUS|FOTON|HAIMA|GEELY|JETOUR|OMODA|GREAT\s*WALL|BRILLIANCE|FAW|HAFEI|ZNA|KYC)(TIGGO|ARRIZO|CS\d+|CX\d+|A500|S\d+|J\d+|JS\d+|T\d+|X\d+|AX\d+|SX\d+|H\d+|C\d+|V\d+|G\d+|F\d+|M\d+|K\d+|L[C]|C[K]|M[K])\b/gi, '$1 $2'],
@@ -1389,7 +1389,7 @@ const TOKENS_NO_SUBMODELO_VEHICULO = new Set([
   'GL', 'GLS', 'GLX', 'STD', 'DLX', 'LUX', 'LUXURY', 'COMFORT', 'ELITE', 'SPORT',
   'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO', 'PASAJEROS',
   'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'DCAB', 'SCAB', 'DOBLE', 'CABINA', 'SIMPLE', 'BOX', 'CHASIS', 'CHASSIS',
-  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', 'GS', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
+  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
   'VVT', 'CRDI', 'HDI', 'TDI', 'TURBO', '16V', '8V', 'DOHC', 'SOHC', 'DIESEL', 'BENCINA', 'EURO4', 'EURO5', 'EURO6',
 ]);
 
@@ -2293,6 +2293,15 @@ function elegirVarianteDesdeRespuestaCliente(texto = '', variantes = []) {
 
   if (!limpio) return null;
 
+  // 0) Selección de todas/ambas variantes ("las dos", "ambas", "los dos", "todas")
+  if (
+    /^(?:QUIERO\s+|DAME\s+|LLEVO\s+|AGREGA\s+|ME\s+LLEVO\s+)?(?:LAS\s+DOS|LOS\s+DOS|AMBAS|AMBOS|LAS\s+2|LOS\s+2|TODAS|TODOS)(?:\s+OPCIONES|\s+VARIANTES)?\b/.test(
+      limpio
+    )
+  ) {
+    return variantes;
+  }
+
   // 1) Selección por orden / número de opción ("la primera", "opción 1", "la 1", "1", "la segunda", "la 2", "la tercera", "la 3")
   if (
     /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:1|UNO|PRIMERA|PRIMERO)\b/.test(
@@ -3029,19 +3038,33 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion.variantesPendientesEleccion.length > 1
       ? sesion.variantesPendientesEleccion
       : null;
+  const yaSeConservaronVariantes1Turno = Boolean(
+    sesion.variantesPendientesConservar1TurnoConsumido
+  );
   if (sesion.variantesPendientesEleccion) {
-    sesion = { ...sesion, variantesPendientesEleccion: null };
+    sesion = {
+      ...sesion,
+      variantesPendientesEleccion: null,
+      variantesPendientesConservar1TurnoConsumido: false,
+    };
   }
 
   if (variantesPendientesActivas && modoForzado === 'auto') {
-    const varianteElegida = elegirVarianteDesdeRespuestaCliente(
+    const seleccionVariante = elegirVarianteDesdeRespuestaCliente(
       textoBruto,
       variantesPendientesActivas
     );
-    if (varianteElegida) {
+    const listaElegidas = Array.isArray(seleccionVariante)
+      ? seleccionVariante
+      : seleccionVariante
+      ? [seleccionVariante]
+      : [];
+
+    if (listaElegidas.length > 0) {
+      const skusNuevos = new Set(listaElegidas.map((v) => v.skuPublicoFrp));
       const carritoConVariante = [
-        ...carritoActual.filter((c) => c.skuPublicoFrp !== varianteElegida.skuPublicoFrp),
-        { ...varianteElegida, cantidad: Number(varianteElegida.cantidad || 1) },
+        ...carritoActual.filter((c) => !skusNuevos.has(c.skuPublicoFrp)),
+        ...listaElegidas.map((v) => ({ ...v, cantidad: Number(v.cantidad || 1) })),
       ];
       const totalCarritoIva = carritoConVariante.reduce(
         (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
@@ -3054,25 +3077,34 @@ export async function ejecutarCascadaAgenteOmnicanal({
             vehActualVar.anio ? `(${vehActualVar.anio})` : ''
           }`.replace(/\s+/g, ' ').trim()
         : 'tu vehículo';
-      const nomElegidaLimpio = formatearNombreProductoParaVehiculoCliente(varianteElegida.nombre, {
-        incluirAplicacionMarca: vehActualVar?.marca || true,
+      const lineasElegidas = listaElegidas.map((varianteElegida) => {
+        const nomElegidaLimpio = formatearNombreProductoParaVehiculoCliente(varianteElegida.nombre, {
+          incluirAplicacionMarca: vehActualVar?.marca || true,
+        });
+        const stockRealVar = Math.max(1, Number(varianteElegida.stock || 1));
+        const txtUnidadesVar =
+          stockRealVar === 1
+            ? '1 unidad disponible (¡última unidad!)'
+            : `${stockRealVar} unidades disponibles`;
+        return (
+          `• **${nomElegidaLimpio}** (\`${varianteElegida.skuPublicoFrp}\`) — **$${Number(
+            varianteElegida.precioVentaConIva || 0
+          ).toLocaleString('es-CL')} IVA inc.**\n` +
+          `  📦 **Stock disponible:** ${txtUnidadesVar}\n` +
+          `  👉 Comprar en tienda: ${varianteElegida.urlProductoWoo}`
+        );
       });
-      const stockRealVar = Math.max(1, Number(varianteElegida.stock || 1));
-      const txtUnidadesVar =
-        stockRealVar === 1
-          ? '1 unidad disponible (¡última unidad!)'
-          : `${stockRealVar} unidades disponibles`;
       const bloqueCarroUnif =
         carritoConVariante.length > 1 && linksCarroVar?.urlCarroUnificado
           ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${linksCarroVar.urlCarroUnificado}`
           : '';
+      const encabezadoSeleccion =
+        listaElegidas.length > 1
+          ? `¡Perfecto! 🚗 Agregué las **${listaElegidas.length} opciones** seleccionadas a tu cotización para **${etiquetaVehVar}**:`
+          : `¡Perfecto! 🚗 Agregué la variante seleccionada a tu cotización para **${etiquetaVehVar}**:`;
       const respuestaVariante =
-        `¡Perfecto! 🚗 Agregué la variante seleccionada a tu cotización para **${etiquetaVehVar}**:\n\n` +
-        `• **${nomElegidaLimpio}** (\`${varianteElegida.skuPublicoFrp}\`) — **$${Number(
-          varianteElegida.precioVentaConIva || 0
-        ).toLocaleString('es-CL')} IVA inc.**\n` +
-        `  📦 **Stock disponible:** ${txtUnidadesVar}\n` +
-        `  👉 Comprar en tienda: ${varianteElegida.urlProductoWoo}\n\n` +
+        `${encabezadoSeleccion}\n\n` +
+        `${lineasElegidas.join('\n')}\n\n` +
         `🛒 **Total en tu carrito (${carritoConVariante.length} ${
           carritoConVariante.length === 1 ? 'ítem' : 'ítems'
         }):** **$${totalCarritoIva.toLocaleString('es-CL')} IVA inc.**${bloqueCarroUnif}\n\n` +
@@ -3083,6 +3115,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         carritoCotizado: carritoConVariante,
         totalCarritoConIva: totalCarritoIva,
         variantesPendientesEleccion: null,
+        variantesPendientesConservar1TurnoConsumido: false,
         comunaCliente: sesion.comunaCliente || null,
         modalidadEntrega: sesion.modalidadEntrega || null,
         pedidoActivo: sesion.pedidoActivo || null,
@@ -3096,10 +3129,66 @@ export async function ejecutarCascadaAgenteOmnicanal({
           accionTomada: 'cotizacion_directa',
           intencionConversacional: 'SELECCION_VARIANTE',
           vehiculoDetectado: vehActualVar,
+          geminiDisponible: false,
           totalCarritoConIva: totalCarritoIva,
           reglasConocimientoAplicadas: [],
-          candidatosInventario: [varianteElegida],
+          candidatosInventario: listaElegidas,
           carroWooCommerce: linksCarroVar,
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+
+    // Si el cliente responde solo "ok", "sí", "dale" (o "comprar") tras mostrar opciones numeradas de variantes,
+    // pedirle que elija una opción (sin enviar link de compra con carrito vacío y sin ir a mesa de proveedores),
+    // manteniendo las variantes pendientes para su respuesta.
+    if (esAfirmativoTurno || esIntencionComprar(textoBruto)) {
+      const vehActualVar = sesion.vehiculoContexto || null;
+      const etiquetaVehVar = vehActualVar
+        ? `${vehActualVar.marca || ''} ${vehActualVar.modelo || ''} ${
+            vehActualVar.anio ? `(${vehActualVar.anio})` : ''
+          }`.replace(/\s+/g, ' ').trim()
+        : 'tu vehículo';
+      const resumenOpciones = variantesPendientesActivas
+        .map((v, idx) => {
+          const nomLimpio = formatearNombreProductoParaVehiculoCliente(v.nombre, {
+            incluirAplicacionMarca: vehActualVar?.marca || true,
+          });
+          return `${idx + 1}) **${nomLimpio}** (\`${v.skuPublicoFrp}\`) — **$${Number(
+            v.precioVentaConIva || 0
+          ).toLocaleString('es-CL')} IVA inc.**`;
+        })
+        .join('\n');
+      const totalCarritoActualIva = carritoActual.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+        0
+      );
+      return {
+        vehiculoDetectado: vehActualVar,
+        carritoCotizado: carritoActual,
+        totalCarritoConIva: totalCarritoActualIva,
+        variantesPendientesEleccion: variantesPendientesActivas,
+        variantesPendientesConservar1TurnoConsumido: false,
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: sesion.repuestoPendienteContexto || null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto:
+          `¡Perfecto! 🚗 Para agregar el repuesto correcto a tu carrito de **${etiquetaVehVar}**, indícame **cuál de las ${variantesPendientesActivas.length} opciones prefieres** (ej. **"la primera"**, **"opción 2"** o **"ambas"**):\n\n` +
+          `${resumenOpciones}`,
+        trazaCascada: {
+          accionTomada: 'solicitud_eleccion_variante',
+          intencionConversacional: 'PREGUNTA_ELECCION_VARIANTE',
+          vehiculoDetectado: vehActualVar,
+          geminiDisponible: false,
+          totalCarritoConIva: totalCarritoActualIva,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [],
           escalamientoCreado: null,
           solicitudWspCreada: null,
         },
@@ -3381,6 +3470,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
       return {
         vehiculoDetectado: sesion.vehiculoContexto || null,
         carritoCotizado: [],
+        variantesPendientesEleccion: !yaSeConservaronVariantes1Turno
+          ? variantesPendientesActivas || null
+          : null,
+        variantesPendientesConservar1TurnoConsumido:
+          !yaSeConservaronVariantes1Turno && Boolean(variantesPendientesActivas),
         comunaCliente: nombreComuna,
         modalidadEntrega: modalidad,
         pedidoActivo: sesion.pedidoActivo || null,
@@ -3484,6 +3578,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
     return {
       vehiculoDetectado: sesion.vehiculoContexto || null,
       carritoCotizado: carritoActual,
+      variantesPendientesEleccion: !yaSeConservaronVariantes1Turno
+        ? variantesPendientesActivas || null
+        : null,
+      variantesPendientesConservar1TurnoConsumido:
+        !yaSeConservaronVariantes1Turno && Boolean(variantesPendientesActivas),
       comunaCliente: nombreComuna,
       modalidadEntrega: modalidad,
       pedidoActivo: sesion.pedidoActivo || null,
@@ -4429,6 +4528,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
       vehiculoDetectado: vehiculo,
       reiniciarVehiculo,
       carritoCotizado: carritoActual,
+      variantesPendientesEleccion:
+        reiniciarVehiculo || yaSeConservaronVariantes1Turno
+          ? null
+          : variantesPendientesActivas || null,
+      variantesPendientesConservar1TurnoConsumido:
+        !reiniciarVehiculo &&
+        !yaSeConservaronVariantes1Turno &&
+        Boolean(variantesPendientesActivas),
       comunaCliente: reiniciarVehiculo ? null : sesion.comunaCliente || null,
       modalidadEntrega: reiniciarVehiculo ? null : sesion.modalidadEntrega || null,
       pedidoActivo: pedidoActualizado,
@@ -6127,6 +6234,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     variantesPendientesEleccion: esVariantesEmpatadasSinElegir
       ? candidatosEncontradosGlobal
       : null,
+    variantesPendientesConservar1TurnoConsumido: false,
     comunaCliente: sesion.comunaCliente || null,
     modalidadEntrega: sesion.modalidadEntrega || null,
     pedidoActivo: sesion.pedidoActivo || null,
@@ -6651,6 +6759,10 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
         resultadoCascada.variantesPendientesEleccion !== undefined
           ? resultadoCascada.variantesPendientesEleccion
           : sesion.variantesPendientesEleccion ?? null,
+      variantesPendientesConservar1TurnoConsumido:
+        resultadoCascada.variantesPendientesConservar1TurnoConsumido !== undefined
+          ? resultadoCascada.variantesPendientesConservar1TurnoConsumido
+          : Boolean(sesion.variantesPendientesConservar1TurnoConsumido),
       escalamientosAbiertos: resultadoCascada.escalamientosAbiertos ?? sesion.escalamientosAbiertos ?? [],
       solicitudesWspAbiertas: resultadoCascada.solicitudesWspAbiertas ?? sesion.solicitudesWspAbiertas ?? [],
       mensajes: mensajesActualizados,

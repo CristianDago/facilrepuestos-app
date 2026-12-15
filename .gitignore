@@ -32,3 +32,4 @@ Thumbs.db
 .firebase/server/drive-token.json
 .local-db.json
 server/.local-db.json
+_auditoria_claude/

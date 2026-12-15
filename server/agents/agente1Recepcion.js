@@ -253,11 +253,44 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       stockReal === 1
         ? '1 unidad disponible (¡última unidad!)'
         : `${stockReal} unidades disponibles`;
+    const tsRef =
+      item.ultimaSincronizacionCatalogo ||
+      item.ultimaIngestaAiloo ||
+      item.updatedAt ||
+      item.actualizadoEn ||
+      null;
+    const tsMs = tsRef ? new Date(tsRef).getTime() : NaN;
+    if (Number.isFinite(tsMs) && tsMs > 0) {
+      const diffMs = Math.max(0, Date.now() - tsMs);
+      const min = Math.max(1, Math.round(diffMs / 60000));
+      const hrs = Math.max(1, Math.round(diffMs / 3600000));
+      if (diffMs <= 3 * 3600000) {
+        const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;
+        return (
+          `📦 **¡Sí, hay stock en Santiago!** Validado hace **${txtEdad}** (última actualización de bodega), quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+            vehStr || 'vehículo'
+          }**.\n` +
+          `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
+        );
+      }
+      if (diffMs <= 12 * 3600000) {
+        return (
+          `📦 Según la última actualización de bodega (**hace ${hrs} h**), figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+            vehStr || 'vehículo'
+          }**; te lo confirmamos al retirar.\n` +
+          `👉 Puedes revisarlo y reservarlo en el link: ${item.urlProductoWoo}`
+        );
+      }
+      return (
+        `📦 En nuestra última sincronización (**hace ${hrs} h**) figuraban **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          vehStr || 'vehículo'
+        }**, pero como tiene más de 12 horas, **¿te parece si lo confirmamos con nuestro equipo antes de tu compra o retiro?**`
+      );
+    }
     return (
-      `📦 **¡Sí, hay stock en Santiago!** Validé hace **15 minutos** (última actualización de bodega) y quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+      `📦 En catálogo figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
         vehStr || 'vehículo'
-      }**.\n` +
-      `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
+      }** (sujeto a confirmación de stock con nuestro equipo). ¿Te parece si confirmamos disponibilidad física con nuestro equipo?`
     );
   }
 

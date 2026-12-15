@@ -67,6 +67,7 @@ import {
   evaluarLogisticaYDespachoAgente3,
   esItemBateriaAutomotriz,
   resolverRutaEscalamientoAgente2,
+  calcularFrescuraStockItem,
 } from '../agents/orquestadorRepuestin.js';
 import {
   elegirMejorOfertaMesaWsp,
@@ -126,6 +127,7 @@ const COLECCION_SOLICITUDES_WSP = 'solicitudes_cotizacion_wsp';
 const COLECCION_PROVEEDORES = 'proveedores';
 const COLECCION_PEDIDOS_AGENTE = 'pedidos_agente_omnicanal';
 const COLECCION_CRM_WSP = 'clientes_wsp_crm';
+const COLECCION_NODOS_AILOO = 'nodos_ailoo';
 
 // Caché en memoria (TTL 3 minutos) para el catálogo de 8.600+ productos y reglas aprendidas.
 // Evita hacer miles de lecturas de Firestore en cada mensaje de WhatsApp y responde en < 15 ms.
@@ -133,6 +135,7 @@ let cacheCatalogoAgente = {
   itemsInventario: null,
   todasReglas: null,
   palabrasPiezasCatalogo: null,
+  ultimaSincronizacionCatalogo: null,
   expiraEn: 0,
   inicializadoDemo: false,
 };
@@ -209,15 +212,21 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
       itemsInventario: cacheCatalogoAgente.itemsInventario,
       todasReglas: cacheCatalogoAgente.todasReglas,
       indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
+      ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo,
     };
   }
-  const [conSnap, invSnap, provSnap] = await Promise.all([
+  const [conSnap, invSnap, provSnap, nodoSolSnap] = await Promise.all([
     db.collection(COLECCION_CONOCIMIENTO).get(),
     db.collection(COLECCION_INVENTARIO).get(),
     db.collection(COLECCION_PROVEEDORES).get().catch(() => ({ docs: [] })),
+    db.collection(COLECCION_NODOS_AILOO).doc('soluparts').get().catch(() => null),
   ]);
   const todasReglas = conSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const todosProveedores = (provSnap.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+  const ultimaSincronizacionCatalogo =
+    nodoSolSnap && nodoSolSnap.exists
+      ? nodoSolSnap.data()?.ultimaSincronizacionCatalogo || null
+      : null;
   // Excluir cualquier ítem antiguo de Global (ya que Global es únicamente proveedor de cotización WSP y no de Ailoo/ERP interno)
   const itemsInventario = invSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
@@ -291,9 +300,10 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
     todasReglas,
     palabrasPiezasCatalogo,
     indiceFitmentFrp,
+    ultimaSincronizacionCatalogo,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
-  return { itemsInventario, todasReglas, indiceFitmentFrp };
+  return { itemsInventario, todasReglas, indiceFitmentFrp, ultimaSincronizacionCatalogo };
 }
 
 /**
@@ -4589,7 +4599,12 @@ export async function ejecutarCascadaAgenteOmnicanal({
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
   const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo, carritoActual);
 
-  const { todasReglas, itemsInventario, indiceFitmentFrp } = await obtenerCatalogoEInteligenciaCacheada();
+  const {
+    todasReglas,
+    itemsInventario,
+    indiceFitmentFrp,
+    ultimaSincronizacionCatalogo,
+  } = await obtenerCatalogoEInteligenciaCacheada();
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
@@ -5643,6 +5658,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
           anioHasta: Number(item.anioHasta || 0) || null,
           anioVehiculoCotizado: Number(vehiculo?.anio || 0) || null,
           subConsultaResumen: sub.resumenRepuesto,
+          ultimaIngestaAiloo: item.ultimaIngestaAiloo || item.updatedAt || null,
+          ultimaSincronizacionCatalogo:
+            item.nodoAilooId === 'soluparts'
+              ? ultimaSincronizacionCatalogo || item.ultimaIngestaAiloo || null
+              : item.updatedAt || ultimaSincronizacionCatalogo || null,
         });
       }
 
@@ -5818,6 +5838,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         esOpcionesPorModeloSinModeloEspecifico,
         marcaVehiculo: vehiculo?.marca || '',
         motorVehiculo: vehiculo?.motor || '',
+        ultimaSincronizacionCatalogo,
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -6040,6 +6061,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
           notaRespuestasPrevias,
           notaAprendida: '',
           comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
+          ultimaSincronizacionCatalogo,
         });
         respuestaTexto =
           `${cotizacionBase}\n\n` +
@@ -6166,17 +6188,46 @@ export async function ejecutarCascadaAgenteOmnicanal({
       };
 
       if (accionTomada === 'cotizacion_parcial_con_mesa_wsp') {
+        let algunItemParcialDesactualizadoMas12h = false;
         const lineasDisponibles = candidatosEncontradosGlobal.map((c) => {
           const nomLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre);
           const stockReal = Math.max(1, Number(c.stock || 1));
+          const stockStgo =
+            c.stockSantiago !== undefined ? Math.max(0, Number(c.stockSantiago || 0)) : stockReal;
+          const stockRanc =
+            c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
           const txtUnidades =
             stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
+          const frescura = calcularFrescuraStockItem(c, { ultimaSincronizacionCatalogo });
+          if (frescura.requiereConfirmacionEquipo) {
+            algunItemParcialDesactualizadoMas12h = true;
+          }
+          const lineaStock =
+            stockStgo > 0 && stockRanc > 0
+              ? frescura.construirLineaStock({
+                  etiquetaZona: 'Santiago y Rancagua',
+                  txtUnidades,
+                  detalleExtra: `(${stockStgo} en Santiago · ${stockRanc} en Rancagua)`,
+                })
+              : stockStgo === 0 && stockRanc > 0
+              ? frescura.construirLineaStock({
+                  etiquetaZona: 'Rancagua',
+                  txtUnidades,
+                  detalleExtra: '(disponible para retiro en Rancagua o despacho a Santiago y regiones)',
+                })
+              : frescura.construirLineaStock({
+                  etiquetaZona: 'Santiago',
+                  txtUnidades,
+                });
           return `• **${nomLimpio}** (\`${c.skuPublicoFrp}\`) — **$${c.precioVentaConIva.toLocaleString(
             'es-CL'
-          )} IVA inc.**\n  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n  👉 Ver y comprar en tienda: ${c.urlProductoWoo}`;
+          )} IVA inc.**\n${lineaStock}  👉 Ver y comprar en tienda: ${c.urlProductoWoo}`;
         });
+        const introParcial = algunItemParcialDesactualizadoMas12h
+          ? `¡Lo encontré en catálogo! 🚗 Para tu **${etiquetaVehiculo}** tenemos registrado en Santiago (sujeto a confirmación con nuestro equipo):\n\n`
+          : `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible de inmediato en Santiago:\n\n`;
         respuestaTexto =
-          `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible de inmediato en Santiago:\n\n` +
+          `${introParcial}` +
           `${lineasDisponibles.join('\n')}\n\n` +
           `Sobre **${resumenFaltantes}**, no lo tenemos en stock en este momento. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
       } else {

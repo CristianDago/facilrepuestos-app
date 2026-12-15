@@ -45,6 +45,92 @@ export {
 };
 
 /**
+ * Calcula la frescura real del stock a partir de la última sincronización exitosa
+ * (`ultimaSincronizacionCatalogo` del nodo o `ultimaIngestaAiloo` del ítem):
+ *  - Hasta 3 h: `validado hace X min` (o `validado hace X h`).
+ *  - Entre 3 y 12 h: `stock según última actualización (hace X h), te lo confirmamos al retirar`.
+ *  - Más de 12 h (o sin timestamp válido): no afirma el stock como seguro (`sujeto a confirmación con nuestro equipo`)
+ *    y activa `requiereConfirmacionEquipo = true`.
+ */
+export function calcularFrescuraStockItem(
+  item = {},
+  { ultimaSincronizacionCatalogo = null, ahoraMs = Date.now() } = {}
+) {
+  const tsIso =
+    ultimaSincronizacionCatalogo ||
+    item?.ultimaSincronizacionCatalogo ||
+    item?.ultimaIngestaAiloo ||
+    item?.updatedAt ||
+    item?.actualizadoEn ||
+    null;
+
+  const tsMs = tsIso ? new Date(tsIso).getTime() : NaN;
+  if (!Number.isFinite(tsMs) || tsMs <= 0) {
+    return {
+      tramo: 'mas_12h',
+      edadMinutos: null,
+      edadHoras: null,
+      requiereConfirmacionEquipo: true,
+      etiquetaParentesis: 'sujeto a confirmación con nuestro equipo',
+      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
+        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
+        return `  📦 **Disponibilidad referencial en ${etiquetaZona} (sujeto a confirmación con nuestro equipo):** ${txtUnidades}${sufijo} — te lo confirmamos con nuestro equipo antes de tu compra o retiro\n`;
+      },
+    };
+  }
+
+  const diffMs = Math.max(0, ahoraMs - tsMs);
+  const edadMinutos = Math.max(1, Math.round(diffMs / 60000));
+  const edadHoras = Number((diffMs / 3600000).toFixed(1));
+  const horasRedondeadas = Math.max(1, Math.round(diffMs / 3600000));
+  const textoTiempo =
+    edadMinutos < 60
+      ? `hace ${edadMinutos} min`
+      : `hace ${horasRedondeadas} h`;
+
+  if (diffMs <= 3 * 3600000) {
+    const etiquetaParentesis = `validado ${textoTiempo}`;
+    return {
+      tramo: 'hasta_3h',
+      edadMinutos,
+      edadHoras,
+      requiereConfirmacionEquipo: false,
+      etiquetaParentesis,
+      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
+        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
+        return `  📦 **Stock en ${etiquetaZona} (${etiquetaParentesis}):** ${txtUnidades}${sufijo}\n`;
+      },
+    };
+  }
+
+  if (diffMs <= 12 * 3600000) {
+    return {
+      tramo: 'entre_3_y_12h',
+      edadMinutos,
+      edadHoras,
+      requiereConfirmacionEquipo: false,
+      etiquetaParentesis: `stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar`,
+      construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
+        const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
+        return `  📦 **Stock en ${etiquetaZona} — stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar:** ${txtUnidades}${sufijo}\n`;
+      },
+    };
+  }
+
+  return {
+    tramo: 'mas_12h',
+    edadMinutos,
+    edadHoras,
+    requiereConfirmacionEquipo: true,
+    etiquetaParentesis: `última actualización hace ${horasRedondeadas} h — por confirmar con nuestro equipo`,
+    construirLineaStock({ etiquetaZona, txtUnidades, detalleExtra = '' }) {
+      const sufijo = detalleExtra ? ` ${detalleExtra}` : '';
+      return `  📦 **Disponibilidad referencial en ${etiquetaZona} (última actualización hace ${horasRedondeadas} h, sujeto a confirmación):** ${txtUnidades}${sufijo} — te ofrecemos confirmarlo con nuestro equipo\n`;
+    },
+  };
+}
+
+/**
  * Redacta la respuesta comercial concisa del Orquestador cuando el Agente 2 encuentra productos en el ERP:
  *  - Limpia el título del repuesto para mostrar solo la pieza compatible con el auto del cliente.
  *  - Entrega automáticamente el link directo en `facilrepuestos.cl` (donde WordPress calcula despacho, retiro y pago).
@@ -63,6 +149,8 @@ export function redactarCotizacionOrquestada({
   esOpcionesPorModeloSinModeloEspecifico = false,
   marcaVehiculo = '',
   motorVehiculo = '',
+  ultimaSincronizacionCatalogo = null,
+  ahoraMs = Date.now(),
 }) {
   const clasificacion = clasificarCandidatosErpPorReglaOrigen(carritoConsolidado);
   const itemsMostrar = esPedidoAdicional ? clasificacion.candidatos : candidatosNuevos;
@@ -75,6 +163,8 @@ export function redactarCotizacionOrquestada({
   const difierenPorMotorAplicacion =
     esVariantesMismaPieza &&
     itemsMostrar.some((c) => /\b[123]\.\d(?:T|L)?\b/i.test(String(c.nombre || '')));
+
+  let algunItemDesactualizadoMas12h = false;
 
   const lineasProductos = itemsMostrar.map((c, idx) => {
     const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre, {
@@ -90,12 +180,30 @@ export function redactarCotizacionOrquestada({
       c.stockRancagua !== undefined ? Math.max(0, Number(c.stockRancagua || 0)) : 0;
     const txtUnidades =
       stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
+    const frescura = calcularFrescuraStockItem(c, {
+      ultimaSincronizacionCatalogo,
+      ahoraMs,
+    });
+    if (frescura.requiereConfirmacionEquipo) {
+      algunItemDesactualizadoMas12h = true;
+    }
     const lineaStockZona =
       stockStgo > 0 && stockRanc > 0
-        ? `  📦 **Stock en Santiago y Rancagua (validado hace 15 min):** ${txtUnidades} (${stockStgo} en Santiago · ${stockRanc} en Rancagua)\n`
+        ? frescura.construirLineaStock({
+            etiquetaZona: 'Santiago y Rancagua',
+            txtUnidades,
+            detalleExtra: `(${stockStgo} en Santiago · ${stockRanc} en Rancagua)`,
+          })
         : stockStgo === 0 && stockRanc > 0
-        ? `  📦 **Stock en Rancagua (validado hace 15 min):** ${txtUnidades} (disponible para retiro en Rancagua o despacho a Santiago y regiones)\n`
-        : `  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n`;
+        ? frescura.construirLineaStock({
+            etiquetaZona: 'Rancagua',
+            txtUnidades,
+            detalleExtra: '(disponible para retiro en Rancagua o despacho a Santiago y regiones)',
+          })
+        : frescura.construirLineaStock({
+            etiquetaZona: 'Santiago',
+            txtUnidades,
+          });
     const viñeta = esVariantesMismaPieza ? `${idx + 1}) ` : '• ';
     return (
       `${viñeta}**${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
@@ -198,9 +306,11 @@ export function redactarCotizacionOrquestada({
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : esOpcionesPorModeloSinModeloEspecifico
-    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos disponibles ${etiquetaZonaGlobal} las siguientes opciones según el modelo:${notaKitCompleta}`
+    ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos registradas ${etiquetaZonaGlobal} las siguientes opciones según el modelo:${notaKitCompleta}`
     : esVariantesMismaPieza
-    ? `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponibles ${etiquetaZonaGlobal} estas **${itemsMostrar.length} opciones/variantes**:${notaKitCompleta}`
+    ? `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos registradas ${etiquetaZonaGlobal} estas **${itemsMostrar.length} opciones/variantes**:${notaKitCompleta}`
+    : algunItemDesactualizadoMas12h
+    ? `¡Lo encontré en catálogo! 🚗 Tenemos registrado ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}** (sujeto a confirmación de stock con nuestro equipo):${notaKitCompleta}`
     : `¡Lo encontré! 🚗 Sí tenemos disponible ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
   const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
@@ -213,6 +323,8 @@ export function redactarCotizacionOrquestada({
     ? `Tenemos disponibles estas **${itemsMostrar.length} opciones** según versión/motor. ¿Cuál de las opciones necesitas (ej. **"la primera"**, **"opción 2"**) o qué **cilindrada de motor** tiene tu **${etiquetaVehiculo}** para agregarla a tu carrito?`
     : esVariantesMismaPieza
     ? `Tenemos disponibles estas **${itemsMostrar.length} opciones** para tu **${etiquetaVehiculo}**. ¿Cuál de las opciones necesitas (ej. **"la primera"**, **"opción 2"** o el detalle/código de la variante) para agregarla a tu carrito?`
+    : algunItemDesactualizadoMas12h
+    ? `⚠️ Como la última sincronización de bodega tiene más de 12 horas, **¿te parece si confirmamos la disponibilidad física con nuestro equipo antes de que realices tu compra o retiro?**`
     : `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (

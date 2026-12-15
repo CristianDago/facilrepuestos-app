@@ -76,7 +76,7 @@ export function redactarCotizacionOrquestada({
     esVariantesMismaPieza &&
     itemsMostrar.some((c) => /\b[123]\.\d(?:T|L)?\b/i.test(String(c.nombre || '')));
 
-  const lineasProductos = itemsMostrar.map((c) => {
+  const lineasProductos = itemsMostrar.map((c, idx) => {
     const nombreLimpio = formatearNombreProductoParaVehiculoCliente(c.nombre, {
       incluirAplicacionMarca:
         esOpcionesPorModeloSinModeloEspecifico || esVariantesMismaPieza
@@ -96,12 +96,13 @@ export function redactarCotizacionOrquestada({
         : stockStgo === 0 && stockRanc > 0
         ? `  📦 **Stock en Rancagua (validado hace 15 min):** ${txtUnidades} (disponible para retiro en Rancagua o despacho a Santiago y regiones)\n`
         : `  📦 **Stock en Santiago (validado hace 15 min):** ${txtUnidades}\n`;
+    const viñeta = esVariantesMismaPieza ? `${idx + 1}) ` : '• ';
     return (
-      `• **${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
+      `${viñeta}**${nombreLimpio}** (\`${c.skuPublicoFrp}\`) — **$${Number(
         c.precioVentaConIva || 0
       ).toLocaleString('es-CL')} IVA inc.**\n` +
       lineaStockZona +
-      `  👉 Comprar en tienda: ${c.urlProductoWoo}`
+      `  👉 Ver en tienda: ${c.urlProductoWoo}`
     );
   });
 
@@ -183,10 +184,23 @@ export function redactarCotizacionOrquestada({
       ? 'en Rancagua (con despacho a Santiago y regiones)'
       : 'en Santiago';
 
+  const totalCarritoActualIva = (Array.isArray(carritoConsolidado) ? carritoConsolidado : []).reduce(
+    (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+    0
+  );
+  const cantItemsCarrito = Array.isArray(carritoConsolidado) ? carritoConsolidado.length : 0;
+  const lineaTotalCarrito = esVariantesMismaPieza
+    ? `\n\n🛒 **Total actual en tu carrito:** **$${totalCarritoActualIva.toLocaleString('es-CL')} IVA inc.** (${cantItemsCarrito} ${cantItemsCarrito === 1 ? 'ítem' : 'ítems'} — se agregará únicamente la opción que elijas)`
+    : cantItemsCarrito > 0
+    ? `\n\n🛒 **Total en tu carrito (${cantItemsCarrito} ${cantItemsCarrito === 1 ? 'ítem' : 'ítems'}):** **$${totalCarritoActualIva.toLocaleString('es-CL')} IVA inc.**`
+    : '';
+
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : esOpcionesPorModeloSinModeloEspecifico
     ? `¡Hola! 🚗 Para **${etiquetaVehiculo}** tenemos disponibles ${etiquetaZonaGlobal} las siguientes opciones según el modelo:${notaKitCompleta}`
+    : esVariantesMismaPieza
+    ? `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponibles ${etiquetaZonaGlobal} estas **${itemsMostrar.length} opciones/variantes**:${notaKitCompleta}`
     : `¡Lo encontré! 🚗 Sí tenemos disponible ${etiquetaZonaGlobal} compatible con tu **${etiquetaVehiculo}**:${notaKitCompleta}`;
 
   const preguntaFinal = esOpcionesPorModeloSinModeloEspecifico
@@ -196,14 +210,14 @@ export function redactarCotizacionOrquestada({
     : bateriaConOtrosProductos
     ? `Puedes reservar la **batería para retiro en La Florida (Enrique Olivares 224)** y comprar el resto de los productos en un **pedido aparte con despacho**. ¿Tienes alguna duda sobre los repuestos?`
     : esVariantesMismaPieza && !motorVehiculo && difierenPorMotorAplicacion
-    ? `Tenemos disponibles estas **${itemsMostrar.length} variantes** según versión/motor. ¿Qué **cilindrada de motor** tiene tu **${etiquetaVehiculo}** (o cuál de las variantes necesitas)? Si ya identificaste la tuya, puedes comprarla directo en su link.`
+    ? `Tenemos disponibles estas **${itemsMostrar.length} opciones** según versión/motor. ¿Cuál de las opciones necesitas (ej. **"la primera"**, **"opción 2"**) o qué **cilindrada de motor** tiene tu **${etiquetaVehiculo}** para agregarla a tu carrito?`
     : esVariantesMismaPieza
-    ? `Tenemos disponibles estas **${itemsMostrar.length} variantes** para tu **${etiquetaVehiculo}**. ¿Cuál de las opciones necesitas? Puedes comprar la que corresponda directo en su link para reservar tu unidad.`
+    ? `Tenemos disponibles estas **${itemsMostrar.length} opciones** para tu **${etiquetaVehiculo}**. ¿Cuál de las opciones necesitas (ej. **"la primera"**, **"opción 2"** o el detalle/código de la variante) para agregarla a tu carrito?`
     : `Te recomiendo comprarlo directo en el link para reservar tu unidad y que no se agote (en la página eliges despacho o retiro previa coordinación y el sistema me avisa al instante). ¿Tienes alguna duda sobre el repuesto?`;
 
   return (
     `${notaRespuestasPrevias}${encabezado}\n\n` +
-    `${lineasProductos.join('\n')}${bloqueCarroMultiple}${bloqueEnvioReferencial}${notaAprendida}\n\n` +
+    `${lineasProductos.join('\n')}${lineaTotalCarrito}${bloqueCarroMultiple}${bloqueEnvioReferencial}${notaAprendida}\n\n` +
     `${preguntaFinal}`
   );
 }

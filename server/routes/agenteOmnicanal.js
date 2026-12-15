@@ -2274,6 +2274,118 @@ function esAfirmativoConfirmacionCorto(texto = '') {
 }
 
 /**
+ * Detecta si el cliente está eligiendo una de las variantes empatadas mostradas en el turno anterior
+ * (ej. "la primera", "opción 1", "la 2", "la K", "0634K", "la simple", "la completa", "1.3", "018").
+ */
+function elegirVarianteDesdeRespuestaCliente(texto = '', variantes = []) {
+  if (!Array.isArray(variantes) || variantes.length < 2) return null;
+  const raw = String(texto || '').trim();
+  if (!raw) return null;
+
+  const limpio = normalizarTextoAutomotriz(raw)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!limpio) return null;
+
+  // 1) Selección por orden / número de opción ("la primera", "opción 1", "la 1", "1", "la segunda", "la 2", "la tercera", "la 3")
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:1|UNO|PRIMERA|PRIMERO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[0] || null;
+  }
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:2|DOS|SEGUNDA|SEGUNDO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[1] || null;
+  }
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:3|TRES|TERCERA|TERCERO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[2] || null;
+  }
+
+  // 2) Selección por letra final del SKU (ej. "la K", "opción P", "la W")
+  const matchLetra =
+    limpio.match(/^(?:QUIERO\s+|DAME\s+)?(?:LA\s+|EL\s+|OPCION\s+|LETRA\s+|CODIGO\s+)([A-Z])$/) ||
+    limpio.match(/^([A-Z])$/);
+  if (matchLetra) {
+    const letra = matchLetra[1].toUpperCase();
+    const porLetra = variantes.filter((v) => {
+      const sku = String(v.skuPublicoFrp || v.codigoInterno || '').toUpperCase();
+      return sku.endsWith(letra);
+    });
+    if (porLetra.length === 1) return porLetra[0];
+  }
+
+  // 3) Selección por código/sufijo de SKU explícito (ej. "0634K", "007", "008", "018", "041")
+  const codigosEnMensaje = limpio.match(/\b([A-Z0-9-]{3,18})\b/g) || [];
+  for (const cod of codigosEnMensaje) {
+    if (/^(199\d|20[0-2]\d)$/.test(cod)) continue;
+    if (!/\d/.test(cod)) continue;
+    const porCodigo = variantes.filter((v) => {
+      const sku = String(v.skuPublicoFrp || '').toUpperCase();
+      const interno = String(v.codigoInterno || '').toUpperCase();
+      return sku === cod || interno === cod || sku.endsWith(`-${cod}`) || interno.endsWith(`-${cod}`);
+    });
+    if (porCodigo.length === 1) return porCodigo[0];
+  }
+
+  // 4) Selección por atributo diferenciador (ej. "la simple", "la completa", "ceramica", "semi metalica", "1.3", "1.5", "1.2", "2000mm")
+  const ignorar = new Set([
+    'LA', 'EL', 'LOS', 'LAS', 'DE', 'DEL', 'CON', 'SIN', 'PARA', 'POR', 'FAVOR', 'PORFA',
+    'QUIERO', 'NECESITO', 'DAME', 'ESA', 'ESE', 'OPCION', 'VARIANTE', 'MOTOR', 'CILINDRADA', 'ES', 'UN', 'UNA',
+  ]);
+  const tokensFiltro = raw
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;()]+/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !ignorar.has(t));
+
+  if (tokensFiltro.length > 0 && tokensFiltro.length <= 6) {
+    const puntuadas = variantes
+      .map((v) => {
+        const textoVar = `${normalizarTextoAutomotriz(String(v.nombre || ''))} ${v.skuPublicoFrp || ''} ${v.codigoInterno || ''}`
+          .toUpperCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        let hits = 0;
+        for (const tok of tokensFiltro) {
+          const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${esc}\\b`).test(textoVar)) {
+            hits += 2;
+          } else if (tok.length >= 4 && textoVar.includes(tok)) {
+            hits += 1;
+          }
+        }
+        return { variante: v, hits };
+      })
+      .sort((a, b) => b.hits - a.hits);
+
+    if (
+      puntuadas[0].hits > 0 &&
+      (puntuadas.length === 1 || puntuadas[0].hits > puntuadas[1].hits)
+    ) {
+      return puntuadas[0].variante;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Detecta si el cliente escribió la palabra clave `COMPRAR` o solicita confirmar la compra.
  */
 function esIntencionComprar(texto = '') {
@@ -2892,6 +3004,93 @@ export async function ejecutarCascadaAgenteOmnicanal({
           vehiculoDetectado: sesion.vehiculoContexto || null,
           reglasConocimientoAplicadas: [],
           candidatosInventario: carritoActual,
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+  }
+
+  // ─── PASO 0.B0: ELECCIÓN DE VARIANTE PENDIENTE (PUNTO 16 / FASE 0.1) ────────
+  // Si en el turno anterior se mostraron 2 o 3 variantes empatadas sin cargarlas al carrito,
+  // y el cliente ahora elige una ("la primera", "la K", "la simple", "la 1.3", etc.),
+  // agregamos únicamente esa variante elegida al carrito y mostramos el total actualizado.
+  const variantesPendientesActivas =
+    Array.isArray(sesion.variantesPendientesEleccion) &&
+    sesion.variantesPendientesEleccion.length > 1
+      ? sesion.variantesPendientesEleccion
+      : null;
+  if (sesion.variantesPendientesEleccion) {
+    sesion = { ...sesion, variantesPendientesEleccion: null };
+  }
+
+  if (variantesPendientesActivas && modoForzado === 'auto') {
+    const varianteElegida = elegirVarianteDesdeRespuestaCliente(
+      textoBruto,
+      variantesPendientesActivas
+    );
+    if (varianteElegida) {
+      const carritoConVariante = [
+        ...carritoActual.filter((c) => c.skuPublicoFrp !== varianteElegida.skuPublicoFrp),
+        { ...varianteElegida, cantidad: Number(varianteElegida.cantidad || 1) },
+      ];
+      const totalCarritoIva = carritoConVariante.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+        0
+      );
+      const linksCarroVar = construirLinksCarroWooCommerce(carritoConVariante);
+      const vehActualVar = sesion.vehiculoContexto || null;
+      const etiquetaVehVar = vehActualVar
+        ? `${vehActualVar.marca || ''} ${vehActualVar.modelo || ''} ${
+            vehActualVar.anio ? `(${vehActualVar.anio})` : ''
+          }`.replace(/\s+/g, ' ').trim()
+        : 'tu vehículo';
+      const nomElegidaLimpio = formatearNombreProductoParaVehiculoCliente(varianteElegida.nombre, {
+        incluirAplicacionMarca: vehActualVar?.marca || true,
+      });
+      const stockRealVar = Math.max(1, Number(varianteElegida.stock || 1));
+      const txtUnidadesVar =
+        stockRealVar === 1
+          ? '1 unidad disponible (¡última unidad!)'
+          : `${stockRealVar} unidades disponibles`;
+      const bloqueCarroUnif =
+        carritoConVariante.length > 1 && linksCarroVar?.urlCarroUnificado
+          ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${linksCarroVar.urlCarroUnificado}`
+          : '';
+      const respuestaVariante =
+        `¡Perfecto! 🚗 Agregué la variante seleccionada a tu cotización para **${etiquetaVehVar}**:\n\n` +
+        `• **${nomElegidaLimpio}** (\`${varianteElegida.skuPublicoFrp}\`) — **$${Number(
+          varianteElegida.precioVentaConIva || 0
+        ).toLocaleString('es-CL')} IVA inc.**\n` +
+        `  📦 **Stock disponible:** ${txtUnidadesVar}\n` +
+        `  👉 Comprar en tienda: ${varianteElegida.urlProductoWoo}\n\n` +
+        `🛒 **Total en tu carrito (${carritoConVariante.length} ${
+          carritoConVariante.length === 1 ? 'ítem' : 'ítems'
+        }):** **$${totalCarritoIva.toLocaleString('es-CL')} IVA inc.**${bloqueCarroUnif}\n\n` +
+        `Puedes finalizar tu compra directo en el link para reservar tu unidad. ¿Tienes alguna duda sobre el repuesto?`;
+
+      return {
+        vehiculoDetectado: vehActualVar,
+        carritoCotizado: carritoConVariante,
+        totalCarritoConIva: totalCarritoIva,
+        variantesPendientesEleccion: null,
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto: respuestaVariante,
+        trazaCascada: {
+          accionTomada: 'cotizacion_directa',
+          intencionConversacional: 'SELECCION_VARIANTE',
+          vehiculoDetectado: vehActualVar,
+          totalCarritoConIva: totalCarritoIva,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [varianteElegida],
+          carroWooCommerce: linksCarroVar,
           escalamientoCreado: null,
           solicitudWspCreada: null,
         },
@@ -4254,6 +4453,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
   const candidatosEncontradosGlobal = [];
   const subConsultasSinStock = [];
   const trazaBusquedaPorSub = [];
+  let hayVariantesEmpatadasGlobal = false;
   const baseUrlTienda = obtenerUrlBaseTiendaWoo();
 
   for (const sub of subConsultas) {
@@ -5052,6 +5252,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
       !esConsultaGuardafangoOTapabarro &&
       !pideParODos &&
       tieneDiferenciaVarianteEnEmpate(empatadosTopSub);
+    if (hayEmpateVariantesSub) {
+      hayVariantesEmpatadasGlobal = true;
+    }
 
     const candidatosSub = hayEmpateVariantesSub
       ? empatadosTopSub.slice(0, 3)
@@ -5403,8 +5606,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
       candidatosEncontradosGlobal.length >= 1 &&
       subConsultas.length === 1
   );
+  const esVariantesEmpatadasSinElegir = Boolean(
+    hayVariantesEmpatadasGlobal &&
+      candidatosEncontradosGlobal.length > 1 &&
+      !esOpcionesPorModeloSinModeloEspecifico
+  );
 
-  // Agente 6: Evaluar si el cliente está sumando un repuesto adicional sobre un carrito previo
+  // Agente 6: Evaluar si el cliente está sumando un repuesto adicional sobre un carrito previo.
+  // Si hay variantes empatadas de la misma pieza (Fase 0.1), NO entran al carrito hasta que el cliente elija una.
   const fusionAgente6 = fusionarPedidoAdicionalEnCarrito({
     textoCliente: textoBruto,
     carritoPrevio: carritoActual,
@@ -5413,11 +5622,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
   if (
     candidatosEncontradosGlobal.length > 0 &&
     !clasificacion.forzarEscalamientoSobreCotizado &&
-    !esOpcionesPorModeloSinModeloEspecifico
+    !esOpcionesPorModeloSinModeloEspecifico &&
+    !esVariantesEmpatadasSinElegir
   ) {
     carritoActual = fusionAgente6.carritoConsolidado;
   }
 
+  const totalCarritoConIva = carritoActual.reduce(
+    (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+    0
+  );
   const linksCarroCotizacion = construirLinksCarroWooCommerce(carritoActual);
 
   const notaRespuestasPrevias =
@@ -5437,7 +5651,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
         etiquetaVehiculo,
         candidatosNuevos: candidatosEncontradosGlobal,
         carritoConsolidado: carritoActual,
-        esPedidoAdicional: fusionAgente6.esPedidoAdicional && !esOpcionesPorModeloSinModeloEspecifico,
+        esPedidoAdicional:
+          fusionAgente6.esPedidoAdicional &&
+          !esOpcionesPorModeloSinModeloEspecifico &&
+          !esVariantesEmpatadasSinElegir,
         urlCarroUnificado: linksCarroCotizacion?.urlCarroUnificado || null,
         notaRespuestasPrevias,
         notaAprendida,
@@ -5877,6 +6094,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
   return {
     vehiculoDetectado: vehiculo,
     carritoCotizado: carritoActual,
+    totalCarritoConIva,
+    variantesPendientesEleccion: esVariantesEmpatadasSinElegir
+      ? candidatosEncontradosGlobal
+      : null,
     comunaCliente: sesion.comunaCliente || null,
     modalidadEntrega: sesion.modalidadEntrega || null,
     pedidoActivo: sesion.pedidoActivo || null,
@@ -5907,6 +6128,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       trazaBusquedaPorSub,
       reglasConocimientoAplicadas: reglasAplicadasGlobal,
       candidatosInventario: candidatosEncontradosGlobal,
+      totalCarritoConIva,
       carroWooCommerce: linksCarroCotizacion,
       escalamientoCreado,
       solicitudWspCreada,
@@ -6395,6 +6617,10 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
         resultadoCascada.confirmacionMesaWspPendiente !== undefined
           ? resultadoCascada.confirmacionMesaWspPendiente
           : sesion.confirmacionMesaWspPendiente ?? null,
+      variantesPendientesEleccion:
+        resultadoCascada.variantesPendientesEleccion !== undefined
+          ? resultadoCascada.variantesPendientesEleccion
+          : sesion.variantesPendientesEleccion ?? null,
       escalamientosAbiertos: resultadoCascada.escalamientosAbiertos ?? sesion.escalamientosAbiertos ?? [],
       solicitudesWspAbiertas: resultadoCascada.solicitudesWspAbiertas ?? sesion.solicitudesWspAbiertas ?? [],
       mensajes: mensajesActualizados,
@@ -7877,7 +8103,7 @@ export async function manejarWebhookPostMeta(req, res) {
     const carritoEfectivoGuardar =
       resultadoCascada.reiniciarVehiculo
         ? []
-        : Array.isArray(resultadoCascada.carritoCotizado) && resultadoCascada.carritoCotizado.length > 0
+        : Array.isArray(resultadoCascada.carritoCotizado)
         ? resultadoCascada.carritoCotizado
         : Array.isArray(dataPostCascada.carritoCotizado) && dataPostCascada.carritoCotizado.length > 0
         ? dataPostCascada.carritoCotizado
@@ -7909,6 +8135,10 @@ export async function manejarWebhookPostMeta(req, res) {
         resultadoCascada.confirmacionMesaWspPendiente !== undefined
           ? resultadoCascada.confirmacionMesaWspPendiente
           : sesionFresca.confirmacionMesaWspPendiente ?? null,
+      variantesPendientesEleccion:
+        resultadoCascada.variantesPendientesEleccion !== undefined
+          ? resultadoCascada.variantesPendientesEleccion
+          : sesionFresca.variantesPendientesEleccion ?? null,
       escalamientosAbiertos:
         resultadoCascada.escalamientosAbiertos ?? sesionFresca.escalamientosAbiertos ?? [],
       solicitudesWspAbiertas:

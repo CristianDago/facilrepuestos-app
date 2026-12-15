@@ -49,13 +49,21 @@ export const REGLAS_OPERATIVAS_PROVEEDORES = {
 };
 
 export function esItemBateriaAutomotriz(item = {}) {
-  const texto = `${item?.nombre || ''} ${item?.subConsultaResumen || ''} ${item?.categoria || ''} ${item?.subcategoria || ''}`
+  const nombrePieza = String(item?.nombre || '')
     .toUpperCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/\s+PARA\s+/)[0]
+    .trim();
+  const resumenConsulta = String(item?.subConsultaResumen || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  const textoPieza = `${nombrePieza} ${resumenConsulta}`.trim();
   return (
-    /\bBATERIAS?\b/.test(texto) &&
-    !/\b(SOPORTE|BORNE|CABLE|FUNDA|TAPA|CAJA)\s+(?:DE\s+)?BATERIAS?\b/.test(texto)
+    /\bBATERIAS?\b/.test(textoPieza) &&
+    !/\b(SOPORTE|BORNE|CABLE|FUNDA|TAPA|CAJA|ALTERNADOR|ARRANQUE|PARTIDA|MOTOR)\b/.test(nombrePieza)
   );
 }
 

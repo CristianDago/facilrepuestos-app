@@ -2734,10 +2734,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
         sesion = { ...sesion, vehiculoContexto: msgVeh.trazaCascada.vehiculoDetectado };
       }
     }
-    if (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) {
+    if (
+      (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) &&
+      !Array.isArray(sesion.variantesPendientesEleccion)
+    ) {
       const msgCar = [...sesion.mensajes]
         .reverse()
-        .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0);
+        .find(
+          (m) =>
+            Array.isArray(m.trazaCascada?.candidatosInventario) &&
+            m.trazaCascada.candidatosInventario.length > 0 &&
+            Number(m.trazaCascada?.totalCarritoConIva ?? 1) > 0
+        );
       if (msgCar?.trazaCascada?.candidatosInventario) {
         sesion = { ...sesion, carritoCotizado: msgCar.trazaCascada.candidatosInventario };
       }
@@ -3770,9 +3778,12 @@ export async function ejecutarCascadaAgenteOmnicanal({
   if (conflictoModeloPendientePregunta && modoForzado === 'auto') {
     const infoRepConf = extraerRepuestoYCategoria(textoCombinado, vehiculo);
     const ultItemCarroConf =
-      Array.isArray(carritoActual) && carritoActual.length > 0
+      (Array.isArray(carritoActual) && carritoActual.length > 0
         ? carritoActual[carritoActual.length - 1]
-        : null;
+        : null) ||
+      (Array.isArray(variantesPendientesActivas) && variantesPendientesActivas.length > 0
+        ? variantesPendientesActivas[0]
+        : null);
     const resumenItemCarroConf = ultItemCarroConf
       ? String(ultItemCarroConf.subConsultaResumen || '').trim() ||
         String(ultItemCarroConf.nombre || '')
@@ -3865,11 +3876,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
     for (let idxMsg = sesion.mensajes.length - 1; idxMsg >= 0; idxMsg--) {
       const mAnt = sesion.mensajes[idxMsg];
       if (!mAnt) continue;
-      // Si hubo una cotización (candidatosInventario no vacío) entre ese mensaje y el turno actual, detener búsqueda
+      // Si hubo una cotización confirmada en carrito entre ese mensaje y el turno actual (sin ser conflicto de modelo), detener búsqueda
       if (
+        !resolvioConflictoAFavorNuevo &&
+        !resolvioConflictoAFavorPrevio &&
         (mAnt.autor === 'agente_ia' || mAnt.rol === 'agente') &&
         Array.isArray(mAnt.trazaCascada?.candidatosInventario) &&
-        mAnt.trazaCascada.candidatosInventario.length > 0
+        mAnt.trazaCascada.candidatosInventario.length > 0 &&
+        Number(mAnt.trazaCascada?.totalCarritoConIva ?? 1) > 0
       ) {
         break;
       }
@@ -4634,7 +4648,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         { cabezas: ['POLEA', 'POLEAS'], requiereAlguno: ['POLEA', 'POLEAS', 'TENSOR'] },
         { cabezas: ['TENSOR', 'TENSORES'], requiereAlguno: ['TENSOR', 'TENSORES', 'POLEA'] },
         { cabezas: ['METAL', 'METALES'], requiereAlguno: ['METAL', 'METALES', 'BANCADA'] },
-        { cabezas: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'], requiereAlguno: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'] },
+        { cabezas: ['SOPORTE', 'SOPORTES'], requiereAlguno: ['SOPORTE', 'SOPORTES'] },
+        { cabezas: ['MENSULA', 'MENSULAS'], requiereAlguno: ['MENSULA', 'MENSULAS', 'SOPORTE', 'SOPORTES'] },
         { cabezas: ['MANGUERA', 'MANGUERAS', 'CANERIA', 'CANERIAS'], requiereAlguno: ['MANGUERA', 'CANERIA', 'TUBO', 'FLEXIBLE'] },
         { cabezas: ['DEPOSITO', 'RESERVORIO'], requiereAlguno: ['DEPOSITO', 'RESERVORIO', 'BOTELLA', 'ENVASE'] },
         { cabezas: ['TAPA', 'TAPAS'], requiereAlguno: ['TAPA', 'TAPAS'] },
@@ -4744,7 +4759,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
       PARABRISA: ['PARABRISA', 'PARABRISAS'],
       PORTALON: ['PORTALON', 'MALETERO'],
       MALETERO: ['MALETERO', 'PORTALON'],
-      MENSULA: ['MENSULA', 'SOPORTE'],
       MANGUETA: ['MANGUETA', 'PORTAMAZA', 'MUNON'],
       PORTAMAZA: ['PORTAMAZA', 'MANGUETA', 'MUNON'],
       MUNON: ['MUNON', 'MANGUETA', 'PORTAMAZA'],

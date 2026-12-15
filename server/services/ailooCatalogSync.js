@@ -268,51 +268,80 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
         WHERE (IFNULL(stock_santiago, 0) + IFNULL(stock_rancagua, 0)) > 0 AND IFNULL(precio, 0) > 0
         GROUP BY producto_id
       `;
-      const res = await bigquery.jobs.query({
-        projectId: bqProjectId,
-        requestBody: {
-          query,
-          useLegacySql: false,
-          location: bqLocation,
-          maxResults: 10000,
-          timeoutMs: 60000,
-        },
-      });
-      const schemaFields = res.data.schema?.fields || [];
-      const allRawRows = [...(res.data.rows || [])];
-      let pageToken = res.data.pageToken;
-      const jobId = res.data.jobReference?.jobId;
-
-      while (pageToken && jobId) {
-        const pageRes = await bigquery.jobs.getQueryResults({
+      const ejecutarConsultaBigQuery = async () => {
+        const res = await bigquery.jobs.query({
           projectId: bqProjectId,
-          jobId,
-          location: bqLocation,
-          pageToken,
-          maxResults: 10000,
+          requestBody: {
+            query,
+            useLegacySql: false,
+            location: bqLocation,
+            maxResults: 10000,
+            timeoutMs: 60000,
+          },
         });
-        if (pageRes.data.rows?.length) {
-          allRawRows.push(...pageRes.data.rows);
-        }
-        pageToken = pageRes.data.pageToken;
-      }
+        const schemaFields = res.data.schema?.fields || [];
+        const allRawRows = [...(res.data.rows || [])];
+        let pageToken = res.data.pageToken;
+        const jobId = res.data.jobReference?.jobId;
 
-      const rows = allRawRows.map(row => {
-        const obj = {};
-        row.f.forEach((cell, idx) => {
-          const fieldName = schemaFields[idx]?.name || `col_${idx}`;
-          obj[fieldName] = cell.v;
+        while (pageToken && jobId) {
+          const pageRes = await bigquery.jobs.getQueryResults({
+            projectId: bqProjectId,
+            jobId,
+            location: bqLocation,
+            pageToken,
+            maxResults: 10000,
+          });
+          if (pageRes.data.rows?.length) {
+            allRawRows.push(...pageRes.data.rows);
+          }
+          pageToken = pageRes.data.pageToken;
+        }
+
+        const rows = allRawRows.map(row => {
+          const obj = {};
+          row.f.forEach((cell, idx) => {
+            const fieldName = schemaFields[idx]?.name || `col_${idx}`;
+            obj[fieldName] = cell.v;
+          });
+          return obj;
         });
-        return obj;
-      });
-      allRawRows.length = 0;
-      return {
-        modoOrigen: 'bigquery_live',
-        vistaOrigen: fullView,
-        items: rows,
+        allRawRows.length = 0;
+        if (rows.length === 0) {
+          throw new Error('BigQuery devolvió 0 ítems con stock.');
+        }
+        return rows;
       };
+
+      const esperaReintentoMs = Math.max(0, Number(nodo.reintentoEsperaMs ?? 3000));
+      let ultimoErrorBq = null;
+      for (let intento = 1; intento <= 2; intento++) {
+        try {
+          const rows = await ejecutarConsultaBigQuery();
+          return {
+            modoOrigen: 'bigquery_live',
+            vistaOrigen: fullView,
+            items: rows,
+            intentos: intento,
+          };
+        } catch (errIntento) {
+          ultimoErrorBq = errIntento;
+          if (intento === 1) {
+            await new Promise(resolve => setTimeout(resolve, esperaReintentoMs));
+          }
+        }
+      }
+      throw ultimoErrorBq || new Error('Fallo desconocido al consultar BigQuery.');
     } catch (err) {
-      console.warn(`[AilooCatalogSync] Fallback a catálogo semilla para ${fullView}:`, err.message);
+      const msgSanitizado = String(err?.message || 'Error en consulta BigQuery')
+        .replace(/Bearer\s+[^\s]+/gi, 'Bearer ***')
+        .slice(0, 400);
+      return {
+        modoOrigen: 'bigquery_error',
+        vistaOrigen: fullView,
+        items: [],
+        errorSync: msgSanitizado,
+      };
     }
   }
 
@@ -568,6 +597,51 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
 
   const nodo = { id: nodoDoc.id, ...nodoDoc.data() };
   const origen = await obtenerCatalogoDesdeOrigenAiloo(nodo);
+  const ahora = new Date().toISOString();
+
+  // Si BigQuery falla o devuelve 0 ítems, NO actualizar ultimaSincronizacionCatalogo ni tocar el inventario;
+  // registrar ultimoError y ultimoIntentoFallido y emitir log estructurado "sync_catalogo_fallo".
+  if (
+    origen.errorSync ||
+    origen.modoOrigen === 'bigquery_error' ||
+    !Array.isArray(origen.items) ||
+    origen.items.length === 0
+  ) {
+    const motivoError = String(
+      origen.errorSync || 'BigQuery devolvió 0 ítems para sincronizar'
+    ).slice(0, 400);
+    console.error(
+      JSON.stringify({
+        evento: 'sync_catalogo_fallo',
+        nodoId: nodo.id,
+        vistaOrigen: origen.vistaOrigen,
+        modoOrigen: origen.modoOrigen || 'desconocido',
+        totalLeidos: Array.isArray(origen.items) ? origen.items.length : 0,
+        error: motivoError,
+        timestamp: ahora,
+      })
+    );
+    await db.collection('nodos_ailoo').doc(nodo.id).update({
+      ultimoError: motivoError,
+      ultimoIntentoFallido: ahora,
+    });
+    return {
+      nodoId: nodo.id,
+      nombreNodo: nodo.nombre,
+      prefijoSku: nodo.prefijoSku,
+      margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+      vistaOrigen: origen.vistaOrigen,
+      modoOrigen: origen.modoOrigen,
+      totalLeidos: 0,
+      nuevos: 0,
+      actualizados: 0,
+      agotados: 0,
+      sinCambiosOmitidos: 0,
+      itemsConDelta: [],
+      errorSync: motivoError,
+      ultimoIntentoFallido: ahora,
+    };
+  }
 
   // Cargar inventario existente para detectar cambios por deltaHash y evitar escrituras redundantes
   const invSnap = await db.collection('inventario').get();
@@ -586,7 +660,6 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
   let actualizados = 0;
   let sinCambiosOmitidos = 0;
   const itemsConDelta = [];
-  const ahora = new Date().toISOString();
 
   // Escritura por lotes (WriteBatch de máximo 400 operaciones por commit)
   // para soportar 5.000 - 15.000 SKUs en segundos sin timeouts de Firestore.
@@ -746,6 +819,7 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
 
   await db.collection('nodos_ailoo').doc(nodo.id).update({
     ultimaSincronizacionCatalogo: ahora,
+    ultimoError: null,
     ultimoResumenCatalogo: {
       totalLeidos: origen.items.length,
       nuevos,

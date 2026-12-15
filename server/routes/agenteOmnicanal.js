@@ -46,10 +46,12 @@ import {
 import { sincronizarTodosLosNodosAiloo } from '../services/ailooCatalogSync.js';
 import {
   obtenerContextoHoraChile,
+  obtenerModoGeminiComponente,
   calcularMinutosInactividadSesion,
   clasificarIntencionConversacional,
   contieneRepuestoRealOCodigo,
   esCambioDeVehiculoRespectoASesion,
+  obtenerPiezaBaseActivaEnSesion,
   entenderTurnoClienteConGeminiAgente1,
   redactarRespuestaConGeminiLuna,
 } from '../services/lunaConversacional.js';
@@ -62,6 +64,7 @@ import {
   seleccionarTop3ProveedoresMesaWsp,
   fusionarPedidoAdicionalEnCarrito,
   evaluarLogisticaYDespachoAgente3,
+  esItemBateriaAutomotriz,
   resolverRutaEscalamientoAgente2,
 } from '../agents/orquestadorRepuestin.js';
 import {
@@ -1084,6 +1087,129 @@ const STOPWORDS_BUSQUEDA = new Set([
 /**
  * Normaliza errores ortográficos y jerga automotriz chilena detectada en las 98 conversaciones de Luna.
  */
+export const PIEZAS_CLAVE_NOMBRE = [
+  'PARACHOQUE',
+  'NEBLINERO',
+  'MENSULA',
+  'OPTICO',
+  'AMORTIGUADOR',
+  'PASTILLAS',
+  'DISCO',
+  'BANDEJA',
+  'RADIADOR',
+  'EMBRAGUE',
+  'ESPEJO',
+  'CAPOT',
+  'TAPABARRO',
+  'MASCARA',
+  'FRONTAL',
+  'CULATA',
+  'ALTERNADOR',
+  'CREMALLERA',
+  'HOMOCINETICA',
+  'MAZA',
+  'ROTULA',
+  'BIELETA',
+  'TERMINAL',
+  'AXIAL',
+  'CAZOLETA',
+  'BUJIA',
+  'BOBINA',
+  'BOMBA',
+  'TERMOSTATO',
+  'FILTRO',
+  'SOPORTE',
+  'RETEN',
+  'EMPAQUETADURA',
+  'PISTON',
+  'ANILLO',
+  'VALVULA',
+  'CORREA',
+  'CADENA',
+  'TENSOR',
+  'CALIPER',
+  'TAMBOR',
+  'BALATA',
+  'MANILLA',
+  'PORTALON',
+  'PIOLA',
+  'INYECTOR',
+  'CINTA',
+  'AIRBAG',
+  'TELECOMANDO',
+  'SENSOR',
+  'SONDA',
+  'MULTIPLE',
+  'CONDENSADOR',
+  'ELECTROVENTILADOR',
+  'COMPRESOR',
+  'VOLANTE',
+  'CIGUENAL',
+  'EJE',
+  'CARDAN',
+  'DIFERENCIAL',
+  'SERVOFRENO',
+  'PALIER',
+  'SEMIEJE',
+  'TRIPOIDE',
+  'HORQUILLA',
+  'PRENSA',
+  'ESPIRAL',
+  'INTERCOOLER',
+  'TURBO',
+  'CABLE',
+  'BUJE',
+  'LUZ',
+  'FOCO',
+  'CILINDRO',
+  'CHAPA',
+  'BISAGRA',
+  'PARABRISAS',
+  'LUNETA',
+  'PISADERA',
+  'REJILLA',
+  'GRILLA',
+  'METAL',
+  'RODAMIENTO',
+  'FAROL',
+  'DEPOSITO',
+  'GUARDAFANGO',
+  'EMBELLECEDOR',
+  'MOLDURA',
+  'MARCO',
+  'REFLECTANTE',
+  'BISEL',
+  'PASADOR',
+  'DAMPER',
+  'DEPRESOR',
+  'CUERPO',
+  'ACELERACION',
+  'MASA',
+];
+
+export function normalizarTokenPiezaSingular(tok = '') {
+  const u = String(tok || '').toUpperCase().trim();
+  if (!u) return '';
+  if (u === 'MASA' || u === 'MASAS' || u === 'MAZAS') return 'MAZA';
+  if (u === 'PASTILLAS' || u === 'PARABRISAS') return u;
+  if (PIEZAS_CLAVE_NOMBRE.includes(u)) return u;
+  if (u.endsWith('CES') && u.length >= 4) {
+    const corteZ = `${u.slice(0, -3)}Z`;
+    if (PIEZAS_CLAVE_NOMBRE.includes(corteZ)) return corteZ;
+  }
+  if (u.endsWith('ES') && u.length >= 4) {
+    const corte1 = u.slice(0, -1);
+    const corte2 = u.slice(0, -2);
+    if (PIEZAS_CLAVE_NOMBRE.includes(corte1)) return corte1;
+    if (PIEZAS_CLAVE_NOMBRE.includes(corte2)) return corte2;
+    return corte2;
+  }
+  if (u.endsWith('S') && u.length > 3) {
+    return u.slice(0, -1);
+  }
+  return u;
+}
+
 function normalizarTextoAutomotriz(texto = '') {
   let t = String(texto || '');
   // Si el cliente pega un enlace de producto de nuestra propia tienda `https://facilrepuestos.cl/producto/manilla-exterior-.../`,
@@ -1111,11 +1237,11 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bBYD\s+AUTO\b/gi, 'BYD'],
     [/\bGREAT\s+WALL\s+([3567])\b/gi, 'GREAT WALL WINGLE $1'],
     [/\bWINGLE\s*([3567])\b/gi, 'WINGLE $1'],
-    [/\bMG\s*(3|5|6|350|360|550|750|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
+    [/\bMG\s*\.?\s*(3|5|6|350|360|550|750|GS|GT|HS|ZS|ZX|RX5)\b/gi, 'MG $1'],
     [/\bTIGGO\s*([234578])\b/gi, 'TIGGO $1'],
     [/\bARRIZO\s*([357])\b/gi, 'ARRIZO $1'],
     // Colapsar modelos alfanuméricos escritos con espacio intermedio (ej. "AX 5" -> "AX5", "CS 35" -> "CS35", "X 55" -> "X55", "JS 4" -> "JS4")
-    [/\b(AX|SX|CS|CX|JS|GS|EC|BJ|EU|CM|CV|DF|FT|RX|GX|EX)\s+(\d{1,3})\b/gi, '$1$2'],
+    [/\b(AX|SX|CS|CX|JS|GS|EC|BJ|EU|CM|CV|DF|FT|RX|GX|EX)\s+(\d{1,3})(?!\.\d)\b/gi, '$1$2'],
     [/\bA\s+(30|137|500)\b/gi, 'A$1'],
     [/\b([JSXCHVGTMK])\s+(\d{1,3})\b/gi, '$1$2'],
     [/\b(CHERY|CHANGAN|JAC|DFM|DFSK|BAIC|BYD|LIFAN|MAXUS|FOTON|HAIMA|GEELY|JETOUR|OMODA|GREAT\s*WALL|BRILLIANCE|FAW|HAFEI|ZNA|KYC)(TIGGO|ARRIZO|CS\d+|CX\d+|A500|S\d+|J\d+|JS\d+|T\d+|X\d+|AX\d+|SX\d+|H\d+|C\d+|V\d+|G\d+|F\d+|M\d+|K\d+|L[C]|C[K]|M[K])\b/gi, '$1 $2'],
@@ -1161,7 +1287,11 @@ function normalizarTextoAutomotriz(texto = '') {
     [/\bINYECTORES\b/gi, 'INYECTOR'],
     [/\bBOCO\b/gi, 'OPTICO FOCO'],
     [/\bMASAS?\s+(DELANTERAS?|TRASERAS?|RUEDAS?)\b/gi, 'MAZA $1'],
-    [/\bMASAS\b/gi, 'MAZAS'],
+    [/\bMASAS?\b/gi, 'MAZA'],
+    [/\bMAZAS\b/gi, 'MAZA'],
+    [/\bMOLDURAS\b/gi, 'MOLDURA'],
+    [/\bCUERPOS\b/gi, 'CUERPO'],
+    [/\bACELERACIONES\b/gi, 'ACELERACION'],
     [/\b(SOPORTE\s+DE\s+HUESO|HUESITO)\b/gi, 'SOPORTE MOTOR TRASERO'],
     [/\b(BULBO|VULVO)\s+(DE\s+)?TEMPERATURA\b/gi, 'SENSOR TEMPERATURA'],
     [/\bESTREMOS\b/gi, 'EXTREMO TERMINAL'],
@@ -1259,7 +1389,7 @@ const TOKENS_NO_SUBMODELO_VEHICULO = new Set([
   'GL', 'GLS', 'GLX', 'STD', 'DLX', 'LUX', 'LUXURY', 'COMFORT', 'ELITE', 'SPORT',
   'SEDAN', 'HB', 'HATCHBACK', 'SUV', 'VAN', 'CARGO', 'TRUCK', 'PICKUP', 'PASAJERO', 'PASAJEROS',
   'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'DCAB', 'SCAB', 'DOBLE', 'CABINA', 'SIMPLE', 'BOX', 'CHASIS', 'CHASSIS',
-  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', 'GS', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
+  'WORK', 'PRO', 'PLUS', 'MAX', 'GF', 'GC', '4P', '5P', 'TM', 'OTTO', 'LTS', 'LT',
   'VVT', 'CRDI', 'HDI', 'TDI', 'TURBO', '16V', '8V', 'DOHC', 'SOHC', 'DIESEL', 'BENCINA', 'EURO4', 'EURO5', 'EURO6',
 ]);
 
@@ -1531,6 +1661,11 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
   const entradasModelosOrdenadas = Object.entries(MODELOS_A_MARCA).sort(
     (a, b) => b[0].length - a[0].length
   );
+  // Nombres genéricos de carrocería que solo pueden actuar como modelo si no desplazan a un modelo real
+  const MODELOS_CARROCERIA_GENERICOS = new Set([
+    'TRUCK', 'VAN', 'CARGO', 'PICKUP', 'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'SEDAN', 'SUV', 'BOX', 'CHASIS',
+  ]);
+  const modelosDetectadosEnTexto = [];
   for (const [mod, marcaAsoc] of entradasModelosOrdenadas) {
     // Evitar confundir el repuesto "múltiple de escape" / "tubo de escape" / "línea de escape" con el modelo "FORD ESCAPE"
     if (
@@ -1544,9 +1679,64 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
     }
     const regexMod = new RegExp(`\\b${mod}\\b`, 'i');
     if (regexMod.test(upper)) {
-      modelo = mod;
-      if (!marca) marca = marcaAsoc;
-      break;
+      modelosDetectadosEnTexto.push({ mod, marcaAsoc });
+    }
+  }
+
+  if (modelosDetectadosEnTexto.length > 0) {
+    // Priorizar siempre un modelo específico (y de la marca detectada, ej. FOTON MIDI) por sobre términos genéricos como "TRUCK" / "VAN" / "CARGO"
+    const especificosDeMarca = marca
+      ? modelosDetectadosEnTexto.filter(
+          (m) => m.marcaAsoc === marca && !MODELOS_CARROCERIA_GENERICOS.has(m.mod)
+        )
+      : [];
+    const especificosCualquiera = modelosDetectadosEnTexto.filter(
+      (m) => !MODELOS_CARROCERIA_GENERICOS.has(m.mod)
+    );
+    const elegido =
+      especificosDeMarca[0] ||
+      especificosCualquiera[0] ||
+      (marca ? modelosDetectadosEnTexto.find((m) => m.marcaAsoc === marca) : null) ||
+      modelosDetectadosEnTexto[0];
+    if (elegido) {
+      modelo = elegido.mod;
+      if (!marca) marca = elegido.marcaAsoc;
+    }
+  }
+
+  let conflictoModeloDetectado = null;
+  const modeloBasePrevio = String(vehiculoActual?.modelo || '')
+    .trim()
+    .toUpperCase()
+    .split(/[\s-]+/)[0] || '';
+  const modeloBaseNuevo = String(modelo || '')
+    .trim()
+    .toUpperCase()
+    .split(/[\s-]+/)[0] || '';
+
+  // Si ya había un modelo resuelto en sesión:
+  // 1) "TRUCK", "VAN", "CARGO", etc. solo se ignoran cuando la marca del turno es la misma de la sesión o no se menciona marca.
+  //    Si el cliente menciona explícitamente una marca distinta (ej. "ahora busco para mi DFSK Truck"), TRUCK sí se usa como modelo del nuevo auto.
+  // 2) Si el mensaje menciona otro modelo no genérico distinto del modelo previo sin patente nueva (y no es un cambio explícito de auto con pieza nueva),
+  //    conservar el modelo previo y marcar el conflicto para preguntar al cliente.
+  const marcaPrevUpper = String(vehiculoActual?.marca || '').trim().toUpperCase();
+  const esMismaMarcaOSinMarca =
+    !marca || !marcaPrevUpper || marcaPrevUpper === 'MULTIMARCA' || marca === marcaPrevUpper;
+
+  if (modeloBasePrevio && modeloBaseNuevo && !patenteDetectada) {
+    if (MODELOS_CARROCERIA_GENERICOS.has(modeloBaseNuevo) && esMismaMarcaOSinMarca) {
+      modelo = vehiculoActual.modelo;
+    } else if (
+      !MODELOS_CARROCERIA_GENERICOS.has(modeloBaseNuevo) &&
+      modeloBaseNuevo !== modeloBasePrevio
+    ) {
+      conflictoModeloDetectado = {
+        marca: marca || vehiculoActual.marca,
+        modeloPrevio: vehiculoActual.modelo,
+        anioPrevio: vehiculoActual.anio || null,
+        modeloMencionado: modelo,
+      };
+      modelo = vehiculoActual.modelo;
     }
   }
 
@@ -1580,6 +1770,7 @@ async function resolverVehiculoOmnicanal({ patenteInput = '', textoMensaje = '',
       motor: motor || (cambioDeVehiculo ? '' : vehiculoActual?.motor || ''),
       vin: vinDetectado || (cambioDeVehiculo ? '' : vehiculoActual?.vin || ''),
       fuente: patenteDetectada ? 'inferido_con_patente' : 'inferido_mensaje',
+      ...(conflictoModeloDetectado ? { conflictoModelo: conflictoModeloDetectado } : {}),
     };
   }
 
@@ -2064,6 +2255,147 @@ function detectarComunaOModalidadEntrega(texto = '') {
 }
 
 /**
+ * Detecta si el mensaje del cliente es un afirmativo corto de confirmación
+ * ("sí", "si", "ok", "dale", "bueno", "porfa", "claro", "ya", "listo", "de acuerdo").
+ */
+function esAfirmativoConfirmacionCorto(texto = '') {
+  const raw = String(texto || '').trim();
+  if (/^[👍👌✅🙌🤝]+$/u.test(raw)) return true;
+  const limpio = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!limpio) return false;
+  return /^(?:si|sii+|ok|okay|oka|okey|dale|bueno|porfa|por\s+favor|claro|ya|listo|de\s+acuerdo|perfecto|me\s+parece|buscalo|busquenlo|puedo\s+esperar)(?:\s+(?:porfa|por\s+favor|dale|gracias|ok|claro|buscalo|busquenlo|me\s+parece|espero|te\s+espero))?$/.test(
+    limpio
+  );
+}
+
+/**
+ * Detecta si el cliente está eligiendo una de las variantes empatadas mostradas en el turno anterior
+ * (ej. "la primera", "opción 1", "la 2", "la K", "0634K", "la simple", "la completa", "1.3", "018").
+ */
+function elegirVarianteDesdeRespuestaCliente(texto = '', variantes = []) {
+  if (!Array.isArray(variantes) || variantes.length < 2) return null;
+  const raw = String(texto || '').trim();
+  if (!raw) return null;
+
+  const limpio = normalizarTextoAutomotriz(raw)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!limpio) return null;
+
+  // 0) Selección de todas/ambas variantes ("las dos", "ambas", "los dos", "todas")
+  if (
+    /^(?:QUIERO\s+|DAME\s+|LLEVO\s+|AGREGA\s+|ME\s+LLEVO\s+)?(?:LAS\s+DOS|LOS\s+DOS|AMBAS|AMBOS|LAS\s+2|LOS\s+2|TODAS|TODOS)(?:\s+OPCIONES|\s+VARIANTES)?\b/.test(
+      limpio
+    )
+  ) {
+    return variantes;
+  }
+
+  // 1) Selección por orden / número de opción ("la primera", "opción 1", "la 1", "1", "la segunda", "la 2", "la tercera", "la 3")
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:1|UNO|PRIMERA|PRIMERO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[0] || null;
+  }
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:2|DOS|SEGUNDA|SEGUNDO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[1] || null;
+  }
+  if (
+    /^(?:QUIERO\s+|DAME\s+|ME\s+QUEDO\s+CON\s+|ELIJ[OA]\s+)?(?:LA\s+|EL\s+)?(?:OPCION\s+|NUMERO\s+|NRO\s+|#\s*)?(?:3|TRES|TERCERA|TERCERO)\b/.test(
+      limpio
+    )
+  ) {
+    return variantes[2] || null;
+  }
+
+  // 2) Selección por letra final del SKU (ej. "la K", "opción P", "la W")
+  const matchLetra =
+    limpio.match(/^(?:QUIERO\s+|DAME\s+)?(?:LA\s+|EL\s+|OPCION\s+|LETRA\s+|CODIGO\s+)([A-Z])$/) ||
+    limpio.match(/^([A-Z])$/);
+  if (matchLetra) {
+    const letra = matchLetra[1].toUpperCase();
+    const porLetra = variantes.filter((v) => {
+      const sku = String(v.skuPublicoFrp || v.codigoInterno || '').toUpperCase();
+      return sku.endsWith(letra);
+    });
+    if (porLetra.length === 1) return porLetra[0];
+  }
+
+  // 3) Selección por código/sufijo de SKU explícito (ej. "0634K", "007", "008", "018", "041")
+  const codigosEnMensaje = limpio.match(/\b([A-Z0-9-]{3,18})\b/g) || [];
+  for (const cod of codigosEnMensaje) {
+    if (/^(199\d|20[0-2]\d)$/.test(cod)) continue;
+    if (!/\d/.test(cod)) continue;
+    const porCodigo = variantes.filter((v) => {
+      const sku = String(v.skuPublicoFrp || '').toUpperCase();
+      const interno = String(v.codigoInterno || '').toUpperCase();
+      return sku === cod || interno === cod || sku.endsWith(`-${cod}`) || interno.endsWith(`-${cod}`);
+    });
+    if (porCodigo.length === 1) return porCodigo[0];
+  }
+
+  // 4) Selección por atributo diferenciador (ej. "la simple", "la completa", "ceramica", "semi metalica", "1.3", "1.5", "1.2", "2000mm")
+  const ignorar = new Set([
+    'LA', 'EL', 'LOS', 'LAS', 'DE', 'DEL', 'CON', 'SIN', 'PARA', 'POR', 'FAVOR', 'PORFA',
+    'QUIERO', 'NECESITO', 'DAME', 'ESA', 'ESE', 'OPCION', 'VARIANTE', 'MOTOR', 'CILINDRADA', 'ES', 'UN', 'UNA',
+  ]);
+  const tokensFiltro = raw
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¡!¿?.,;()]+/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !ignorar.has(t));
+
+  if (tokensFiltro.length > 0 && tokensFiltro.length <= 6) {
+    const puntuadas = variantes
+      .map((v) => {
+        const textoVar = `${normalizarTextoAutomotriz(String(v.nombre || ''))} ${v.skuPublicoFrp || ''} ${v.codigoInterno || ''}`
+          .toUpperCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        let hits = 0;
+        for (const tok of tokensFiltro) {
+          const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${esc}\\b`).test(textoVar)) {
+            hits += 2;
+          } else if (tok.length >= 4 && textoVar.includes(tok)) {
+            hits += 1;
+          }
+        }
+        return { variante: v, hits };
+      })
+      .sort((a, b) => b.hits - a.hits);
+
+    if (
+      puntuadas[0].hits > 0 &&
+      (puntuadas.length === 1 || puntuadas[0].hits > puntuadas[1].hits)
+    ) {
+      return puntuadas[0].variante;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Detecta si el cliente escribió la palabra clave `COMPRAR` o solicita confirmar la compra.
  */
 function esIntencionComprar(texto = '') {
@@ -2411,10 +2743,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
         sesion = { ...sesion, vehiculoContexto: msgVeh.trazaCascada.vehiculoDetectado };
       }
     }
-    if (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) {
+    if (
+      (!Array.isArray(sesion.carritoCotizado) || sesion.carritoCotizado.length === 0) &&
+      !Array.isArray(sesion.variantesPendientesEleccion)
+    ) {
       const msgCar = [...sesion.mensajes]
         .reverse()
-        .find((m) => Array.isArray(m.trazaCascada?.candidatosInventario) && m.trazaCascada.candidatosInventario.length > 0);
+        .find(
+          (m) =>
+            Array.isArray(m.trazaCascada?.candidatosInventario) &&
+            m.trazaCascada.candidatosInventario.length > 0 &&
+            Number(m.trazaCascada?.totalCarritoConIva ?? 1) > 0
+        );
       if (msgCar?.trazaCascada?.candidatosInventario) {
         sesion = { ...sesion, carritoCotizado: msgCar.trazaCascada.candidatosInventario };
       }
@@ -2504,95 +2844,42 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
   }
 
-  // ─── PASO 0.B: INTENCIÓN DE COMPRA DIRECTA EN TIENDA WORDPRESS (AGENTE 5) ─────
-  // Ya NO existe el antiguo flujo de pedir RUT/Boleta/Dirección por WhatsApp con el comando COMPRAR:
-  // el cliente compra directamente en el link de facilrepuestos.cl que le enviamos automáticamente,
-  // donde WordPress calcula su despacho y fecha de entrega, y el Webhook de WordPress confirma la venta por WhatsApp.
-  const estadoFlujoCompra = null;
-  const compraFuePausada = false;
-  const pidioComprarAhora = esIntencionComprar(textoBruto);
-  const nodosDespachoActivos = await obtenerNodosDespachoActivos(db);
-  if (modoForzado === 'auto' && pidioComprarAhora) {
-    if (carritoActual.length === 0) {
-      return {
-        vehiculoDetectado: sesion.vehiculoContexto || null,
-        carritoCotizado: [],
-        comunaCliente: sesion.comunaCliente || null,
-        modalidadEntrega: sesion.modalidadEntrega || null,
-        pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: null,
-        repuestoPendienteContexto: null,
-        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
-        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
-        respuestaTexto:
-          'Aún no tenemos un repuesto cotizado en pantalla. Cuéntame **qué repuesto necesitas** y la **patente** de tu vehículo (o marca, modelo y año) para enviarte el link directo de compra en **facilrepuestos.cl**.',
-        trazaCascada: {
-          accionTomada: 'flujo_compra_sin_items',
-          vehiculoDetectado: sesion.vehiculoContexto || null,
-          reglasConocimientoAplicadas: [],
-          candidatosInventario: [],
-          escalamientoCreado: null,
-          solicitudWspCreada: null,
-        },
-      };
-    }
+  // ─── PASO 0.B2: CONFIRMACIÓN DEL CLIENTE PARA BUSCAR EN MESA DE ABASTECIMIENTO ──
+  // Dispara agente4 SOLO si existe `confirmacionMesaWspPendiente` vigente (creada en el turno inmediatamente anterior)
+  // Y el mensaje es afirmativo. Si el cliente responde cualquier otra cosa, limpia `confirmacionMesaWspPendiente`.
+  const msgsPreviosAgente = Array.isArray(sesion.mensajes)
+    ? sesion.mensajes.filter((m) => m.autor === 'agente_ia' || m.rol === 'agente')
+    : [];
+  const ultMsgAgenteMesa =
+    msgsPreviosAgente.length > 0 ? msgsPreviosAgente[msgsPreviosAgente.length - 1] : null;
+  const confirmacionMesaEsDelTurnoAnterior =
+    Boolean(sesion.confirmacionMesaWspPendiente) &&
+    (msgsPreviosAgente.length === 0 ||
+      ultMsgAgenteMesa?.trazaCascada?.accionTomada === 'mesa_whatsapp_viva' ||
+      ultMsgAgenteMesa?.trazaCascada?.accionTomada === 'cotizacion_parcial_con_mesa_wsp' ||
+      /proveedores\s+locales/i.test(String(ultMsgAgenteMesa?.texto || '')));
 
-    const linksCarro = construirLinksCarroWooCommerce(carritoActual);
-    const lineasLinks = carritoActual.map((it) => {
-      const nomLimpio = formatearNombreProductoParaVehiculoCliente(it.nombre);
-      return `• **${nomLimpio}** (\`${it.skuPublicoFrp}\`) — **$${Number(it.precioVentaConIva || 0).toLocaleString('es-CL')} IVA inc.**\n  👉 ${it.urlProductoWoo}`;
-    });
-    const linkCarroMulti =
-      carritoActual.length > 1 && linksCarro?.urlCarroUnificado
-        ? `\n\n🛒 **Link de tu carro con todos los productos:**\n👉 ${linksCarro.urlCarroUnificado}`
-        : '';
-
-    return {
-      vehiculoDetectado: sesion.vehiculoContexto || null,
-      carritoCotizado: carritoActual,
-      comunaCliente: sesion.comunaCliente || null,
-      modalidadEntrega: sesion.modalidadEntrega || null,
-      pedidoActivo: sesion.pedidoActivo || null,
-      flujoCompra: null,
-      repuestoPendienteContexto: null,
-      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
-      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
-      respuestaTexto:
-        `¡Excelente! 🛒 Para realizar tu compra de inmediato (ahí mismo en la página podrás elegir **despacho a tu dirección o retiro en tienda**, ver tu fecha de entrega y pagar con Webpay o transferencia), ingresa directo aquí:\n\n` +
-        `${lineasLinks.join('\n')}${linkCarroMulti}\n\n` +
-        `Apenas completes tu compra en **facilrepuestos.cl**, el sistema me avisa automáticamente para enviarte la confirmación por este mismo WhatsApp.`,
-      trazaCascada: {
-        accionTomada: 'cotizacion_directa',
-        vehiculoDetectado: sesion.vehiculoContexto || null,
-        reglasConocimientoAplicadas: [],
-        candidatosInventario: carritoActual,
-        escalamientoCreado: null,
-        solicitudWspCreada: null,
-      },
-    };
+  const pendMesaVigente = confirmacionMesaEsDelTurnoAnterior
+    ? sesion.confirmacionMesaWspPendiente
+    : null;
+  // Limpiar siempre `confirmacionMesaWspPendiente` de la sesión base para que nunca se arrastre a turnos futuros
+  if (sesion.confirmacionMesaWspPendiente) {
+    sesion = { ...sesion, confirmacionMesaWspPendiente: null };
   }
 
-  // ─── PASO 0.B2: CONFIRMACIÓN DEL CLIENTE PARA BUSCAR EN MESA DE ABASTECIMIENTO ──
-  // Solo enviamos la solicitud a los proveedores locales por WhatsApp (+56950960294) DESPUÉS de que el cliente
-  // confirme que desea que lo busquemos y puede esperar la oferta.
-  if (sesion.confirmacionMesaWspPendiente && modoForzado === 'auto') {
-    const pend = sesion.confirmacionMesaWspPendiente;
+  const esAfirmativoTurno = esAfirmativoConfirmacionCorto(textoBruto);
+
+  if (pendMesaVigente && modoForzado === 'auto') {
+    const pend = pendMesaVigente;
     const textoLimpioConf = String(textoBruto || '')
       .trim()
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
-    const esEmojiConfirmacion = /^[👍👌✅🙌🤝]+$/u.test(String(textoBruto || '').trim());
-    const confirmaBusqueda =
-      esEmojiConfirmacion ||
-      /^(si|sii+|dale|bueno|ya|ok|okay|por\s*favor|porfa|buscalo|busquenlo|me\s+parece|claro|obvio|de\s+acuerdo|perfecto|espero|te\s+espero|si\s+porfa|si\s+por\s+favor|si\s+dale|dale\s+porfa)\b/i.test(
-        textoLimpioConf
-      ) ||
-      /\b(si\s+buscalo|buscalo\s+porfa|si\s+me\s+parece|puedo\s+esperar)\b/i.test(textoLimpioConf);
-
+    const confirmaBusqueda = esAfirmativoTurno;
     const rechazaBusqueda =
-      /^(no|no\s+gracias|no\s+puedo\s+esperar|paso|dejalo|mejor\s+no|no\s+por\s+ahora)\b/i.test(
+      /^(no|no\s+gracias|no\s+puedo\s+esperar|paso|dejalo|mejor\s+no|no\s+por\s+ahora)\b[\s.!]*$/i.test(
         textoLimpioConf
       );
 
@@ -2697,7 +2984,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         comunaCliente: sesion.comunaCliente || null,
         modalidadEntrega: sesion.modalidadEntrega || null,
         pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: estadoFlujoCompra,
+        flujoCompra: null,
         repuestoPendienteContexto: null,
         confirmacionMesaWspPendiente: null,
         escalamientosAbiertos: sesion.escalamientosAbiertos || [],
@@ -2723,7 +3010,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         comunaCliente: sesion.comunaCliente || null,
         modalidadEntrega: sesion.modalidadEntrega || null,
         pedidoActivo: sesion.pedidoActivo || null,
-        flujoCompra: estadoFlujoCompra,
+        flujoCompra: null,
         repuestoPendienteContexto: null,
         confirmacionMesaWspPendiente: null,
         escalamientosAbiertos: sesion.escalamientosAbiertos || [],
@@ -2740,6 +3027,286 @@ export async function ejecutarCascadaAgenteOmnicanal({
         },
       };
     }
+  }
+
+  // ─── PASO 0.B0: ELECCIÓN DE VARIANTE PENDIENTE (PUNTO 16 / FASE 0.1) ────────
+  // Si en el turno anterior se mostraron 2 o 3 variantes empatadas sin cargarlas al carrito,
+  // y el cliente ahora elige una ("la primera", "la K", "la simple", "la 1.3", etc.),
+  // agregamos únicamente esa variante elegida al carrito y mostramos el total actualizado.
+  const variantesPendientesActivas =
+    Array.isArray(sesion.variantesPendientesEleccion) &&
+    sesion.variantesPendientesEleccion.length > 1
+      ? sesion.variantesPendientesEleccion
+      : null;
+  const yaSeConservaronVariantes1Turno = Boolean(
+    sesion.variantesPendientesConservar1TurnoConsumido
+  );
+  if (sesion.variantesPendientesEleccion) {
+    sesion = {
+      ...sesion,
+      variantesPendientesEleccion: null,
+      variantesPendientesConservar1TurnoConsumido: false,
+    };
+  }
+
+  if (variantesPendientesActivas && modoForzado === 'auto') {
+    const seleccionVariante = elegirVarianteDesdeRespuestaCliente(
+      textoBruto,
+      variantesPendientesActivas
+    );
+    const listaElegidas = Array.isArray(seleccionVariante)
+      ? seleccionVariante
+      : seleccionVariante
+      ? [seleccionVariante]
+      : [];
+
+    if (listaElegidas.length > 0) {
+      const skusNuevos = new Set(listaElegidas.map((v) => v.skuPublicoFrp));
+      const carritoConVariante = [
+        ...carritoActual.filter((c) => !skusNuevos.has(c.skuPublicoFrp)),
+        ...listaElegidas.map((v) => ({ ...v, cantidad: Number(v.cantidad || 1) })),
+      ];
+      const totalCarritoIva = carritoConVariante.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+        0
+      );
+      const linksCarroVar = construirLinksCarroWooCommerce(carritoConVariante);
+      const vehActualVar = sesion.vehiculoContexto || null;
+      const etiquetaVehVar = vehActualVar
+        ? `${vehActualVar.marca || ''} ${vehActualVar.modelo || ''} ${
+            vehActualVar.anio ? `(${vehActualVar.anio})` : ''
+          }`.replace(/\s+/g, ' ').trim()
+        : 'tu vehículo';
+      const lineasElegidas = listaElegidas.map((varianteElegida) => {
+        const nomElegidaLimpio = formatearNombreProductoParaVehiculoCliente(varianteElegida.nombre, {
+          incluirAplicacionMarca: vehActualVar?.marca || true,
+        });
+        const stockRealVar = Math.max(1, Number(varianteElegida.stock || 1));
+        const txtUnidadesVar =
+          stockRealVar === 1
+            ? '1 unidad disponible (¡última unidad!)'
+            : `${stockRealVar} unidades disponibles`;
+        return (
+          `• **${nomElegidaLimpio}** (\`${varianteElegida.skuPublicoFrp}\`) — **$${Number(
+            varianteElegida.precioVentaConIva || 0
+          ).toLocaleString('es-CL')} IVA inc.**\n` +
+          `  📦 **Stock disponible:** ${txtUnidadesVar}\n` +
+          `  👉 Comprar en tienda: ${varianteElegida.urlProductoWoo}`
+        );
+      });
+      const bloqueCarroUnif =
+        carritoConVariante.length > 1 && linksCarroVar?.urlCarroUnificado
+          ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${linksCarroVar.urlCarroUnificado}`
+          : '';
+      const encabezadoSeleccion =
+        listaElegidas.length > 1
+          ? `¡Perfecto! 🚗 Agregué las **${listaElegidas.length} opciones** seleccionadas a tu cotización para **${etiquetaVehVar}**:`
+          : `¡Perfecto! 🚗 Agregué la variante seleccionada a tu cotización para **${etiquetaVehVar}**:`;
+      const respuestaVariante =
+        `${encabezadoSeleccion}\n\n` +
+        `${lineasElegidas.join('\n')}\n\n` +
+        `🛒 **Total en tu carrito (${carritoConVariante.length} ${
+          carritoConVariante.length === 1 ? 'ítem' : 'ítems'
+        }):** **$${totalCarritoIva.toLocaleString('es-CL')} IVA inc.**${bloqueCarroUnif}\n\n` +
+        `Puedes finalizar tu compra directo en el link para reservar tu unidad. ¿Tienes alguna duda sobre el repuesto?`;
+
+      return {
+        vehiculoDetectado: vehActualVar,
+        carritoCotizado: carritoConVariante,
+        totalCarritoConIva: totalCarritoIva,
+        variantesPendientesEleccion: null,
+        variantesPendientesConservar1TurnoConsumido: false,
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto: respuestaVariante,
+        trazaCascada: {
+          accionTomada: 'cotizacion_directa',
+          intencionConversacional: 'SELECCION_VARIANTE',
+          vehiculoDetectado: vehActualVar,
+          geminiDisponible: false,
+          totalCarritoConIva: totalCarritoIva,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: listaElegidas,
+          carroWooCommerce: linksCarroVar,
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+
+    // Si el cliente responde solo "ok", "sí", "dale" (o "comprar") tras mostrar opciones numeradas de variantes,
+    // pedirle que elija una opción (sin enviar link de compra con carrito vacío y sin ir a mesa de proveedores),
+    // manteniendo las variantes pendientes para su respuesta.
+    if (esAfirmativoTurno || esIntencionComprar(textoBruto)) {
+      const vehActualVar = sesion.vehiculoContexto || null;
+      const etiquetaVehVar = vehActualVar
+        ? `${vehActualVar.marca || ''} ${vehActualVar.modelo || ''} ${
+            vehActualVar.anio ? `(${vehActualVar.anio})` : ''
+          }`.replace(/\s+/g, ' ').trim()
+        : 'tu vehículo';
+      const resumenOpciones = variantesPendientesActivas
+        .map((v, idx) => {
+          const nomLimpio = formatearNombreProductoParaVehiculoCliente(v.nombre, {
+            incluirAplicacionMarca: vehActualVar?.marca || true,
+          });
+          return `${idx + 1}) **${nomLimpio}** (\`${v.skuPublicoFrp}\`) — **$${Number(
+            v.precioVentaConIva || 0
+          ).toLocaleString('es-CL')} IVA inc.**`;
+        })
+        .join('\n');
+      const totalCarritoActualIva = carritoActual.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+        0
+      );
+      return {
+        vehiculoDetectado: vehActualVar,
+        carritoCotizado: carritoActual,
+        totalCarritoConIva: totalCarritoActualIva,
+        variantesPendientesEleccion: variantesPendientesActivas,
+        variantesPendientesConservar1TurnoConsumido: false,
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: sesion.repuestoPendienteContexto || null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto:
+          `¡Perfecto! 🚗 Para agregar el repuesto correcto a tu carrito de **${etiquetaVehVar}**, indícame **cuál de las ${variantesPendientesActivas.length} opciones prefieres** (ej. **"la primera"**, **"opción 2"** o **"ambas"**):\n\n` +
+          `${resumenOpciones}`,
+        trazaCascada: {
+          accionTomada: 'solicitud_eleccion_variante',
+          intencionConversacional: 'PREGUNTA_ELECCION_VARIANTE',
+          vehiculoDetectado: vehActualVar,
+          geminiDisponible: false,
+          totalCarritoConIva: totalCarritoActualIva,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [],
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+  }
+
+  // ─── PASO 0.B: INTENCIÓN DE COMPRA DIRECTA EN TIENDA WORDPRESS (AGENTE 5) ─────
+  // Un afirmativo ("sí", "ok", "dale", etc.) con `carritoCotizado` no vacío y sin `confirmacionMesaWspPendiente`
+  // se trata como intención de compra (envía link de compra), nunca como mesa de proveedores.
+  const estadoFlujoCompra = null;
+  const compraFuePausada = false;
+  const pidioComprarAhora =
+    esIntencionComprar(textoBruto) ||
+    (esAfirmativoTurno && carritoActual.length > 0 && !pendMesaVigente);
+  const nodosDespachoActivos = await obtenerNodosDespachoActivos(db);
+
+  // Punto 19: Si la sesión tiene un vehículo incompleto (solo marca sin modelo ni patente) y una pieza pendiente
+  // (ej. acaba de recibir las opciones por marca de JAC) y el cliente responde "ok" / afirmativo,
+  // responder preguntando el modelo exacto o indicando que puede comprar en el link de su modelo (nunca enviar a mesa de proveedores).
+  if (
+    modoForzado === 'auto' &&
+    esAfirmativoTurno &&
+    !pendMesaVigente &&
+    carritoActual.length === 0 &&
+    sesion.repuestoPendienteContexto?.resumenRepuesto &&
+    sesion.vehiculoContexto?.marca &&
+    sesion.vehiculoContexto.marca !== 'MULTIMARCA' &&
+    !sesion.vehiculoContexto?.modelo &&
+    !sesion.vehiculoContexto?.patente
+  ) {
+    const marcaIncompleta = sesion.vehiculoContexto.marca;
+    const resumenPend = sesion.repuestoPendienteContexto.resumenRepuesto;
+    return {
+      vehiculoDetectado: sesion.vehiculoContexto,
+      carritoCotizado: [],
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      flujoCompra: null,
+      repuestoPendienteContexto: sesion.repuestoPendienteContexto,
+      confirmacionMesaWspPendiente: null,
+      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+      respuestaTexto: `¡Perfecto! 🚗 Para confirmarte el link exacto de **${resumenPend}** compatible con tu **${marcaIncompleta}**, ¿me indicas qué **modelo y año** es tu vehículo (o la **patente**)? Si ya viste tu modelo en las opciones de arriba, puedes ingresar directo a su link de compra en **facilrepuestos.cl**.`,
+      trazaCascada: {
+        accionTomada: 'pregunta_modelo_vehiculo_incompleto',
+        intencionConversacional: 'PREGUNTA_MODELO_VEHICULO',
+        vehiculoDetectado: sesion.vehiculoContexto,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: [],
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
+  }
+
+  if (modoForzado === 'auto' && pidioComprarAhora) {
+    if (carritoActual.length === 0) {
+      return {
+        vehiculoDetectado: sesion.vehiculoContexto || null,
+        carritoCotizado: [],
+        comunaCliente: sesion.comunaCliente || null,
+        modalidadEntrega: sesion.modalidadEntrega || null,
+        pedidoActivo: sesion.pedidoActivo || null,
+        flujoCompra: null,
+        repuestoPendienteContexto: null,
+        confirmacionMesaWspPendiente: null,
+        escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+        solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+        respuestaTexto:
+          'Aún no tenemos un repuesto cotizado en pantalla. Cuéntame **qué repuesto necesitas** y la **patente** de tu vehículo (o marca, modelo y año) para enviarte el link directo de compra en **facilrepuestos.cl**.',
+        trazaCascada: {
+          accionTomada: 'flujo_compra_sin_items',
+          vehiculoDetectado: sesion.vehiculoContexto || null,
+          reglasConocimientoAplicadas: [],
+          candidatosInventario: [],
+          escalamientoCreado: null,
+          solicitudWspCreada: null,
+        },
+      };
+    }
+
+    const linksCarro = construirLinksCarroWooCommerce(carritoActual);
+    const lineasLinks = carritoActual.map((it) => {
+      const nomLimpio = formatearNombreProductoParaVehiculoCliente(it.nombre);
+      return `• **${nomLimpio}** (\`${it.skuPublicoFrp}\`) — **$${Number(it.precioVentaConIva || 0).toLocaleString('es-CL')} IVA inc.**\n  👉 ${it.urlProductoWoo}`;
+    });
+    const linkCarroMulti =
+      carritoActual.length > 1 && linksCarro?.urlCarroUnificado
+        ? `\n\n🛒 **Link de tu carro con todos los productos:**\n👉 ${linksCarro.urlCarroUnificado}`
+        : '';
+
+    return {
+      vehiculoDetectado: sesion.vehiculoContexto || null,
+      carritoCotizado: carritoActual,
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      flujoCompra: null,
+      repuestoPendienteContexto: null,
+      confirmacionMesaWspPendiente: null,
+      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+      respuestaTexto:
+        `¡Excelente! 🛒 Para realizar tu compra de inmediato (ahí mismo en la página podrás elegir **despacho a tu dirección o retiro en tienda**, ver tu fecha de entrega y pagar con Webpay o transferencia), ingresa directo aquí:\n\n` +
+        `${lineasLinks.join('\n')}${linkCarroMulti}\n\n` +
+        `Apenas completes tu compra en **facilrepuestos.cl**, el sistema me avisa automáticamente para enviarte la confirmación por este mismo WhatsApp.`,
+      trazaCascada: {
+        accionTomada: 'cotizacion_directa',
+        intencionConversacional: 'INTENCION_COMPRA',
+        vehiculoDetectado: sesion.vehiculoContexto || null,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: carritoActual,
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
   }
 
   // ─── PASO 0.C: ANTI-SPAM DE SEGUIMIENTO ("ESPERO", "GRACIAS", "¿AÚN NADA?") ─
@@ -2903,6 +3470,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
       return {
         vehiculoDetectado: sesion.vehiculoContexto || null,
         carritoCotizado: [],
+        variantesPendientesEleccion: !yaSeConservaronVariantes1Turno
+          ? variantesPendientesActivas || null
+          : null,
+        variantesPendientesConservar1TurnoConsumido:
+          !yaSeConservaronVariantes1Turno && Boolean(variantesPendientesActivas),
         comunaCliente: nombreComuna,
         modalidadEntrega: modalidad,
         pedidoActivo: sesion.pedidoActivo || null,
@@ -2920,13 +3492,20 @@ export async function ejecutarCascadaAgenteOmnicanal({
       };
     }
 
+    const itemsBateriaEntrega = carritoActual.filter((it) => esItemBateriaAutomotriz(it));
+    const itemsNoBateriaEntrega = carritoActual.filter((it) => !esItemBateriaAutomotriz(it));
+    const soloBateriasEntrega =
+      itemsBateriaEntrega.length > 0 && itemsNoBateriaEntrega.length === 0;
+    const bateriaConOtrosEntrega =
+      itemsBateriaEntrega.length > 0 && itemsNoBateriaEntrega.length > 0;
+
     const totalIva = carritoActual.reduce((acc, it) => acc + Number(it.precioVentaConIva || 0), 0);
     const ultItem = carritoActual[carritoActual.length - 1];
     const nombreLimpioUlt = formatearNombreProductoParaVehiculoCliente(ultItem?.nombre);
 
     const cotizacionRef = cotizarDespachoAnticipado({
       direccionOComuna: nombreComuna,
-      itemsCarrito: carritoActual,
+      itemsCarrito: itemsNoBateriaEntrega.length > 0 ? itemsNoBateriaEntrega : carritoActual,
       nodosActivos: nodosDespachoActivos,
       modalidad: 'Despacho a domicilio',
     });
@@ -2966,12 +3545,26 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
 
     let respuestaTexto = '';
-    if (modalidad === 'retiro_bodega') {
+    if (soloBateriasEntrega) {
+      respuestaTexto =
+        `📍 **Solo Retiro en La Florida (Baterías):** Por normativa de transporte, las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (no cuentan con despacho a domicilio ni a regiones).\n` +
+        `${promesaEntrega.textoRetiroCarrito}.\n` +
+        `👉 Reserva tu **${nombreLimpioUlt}** (\`${ultItem?.skuPublicoFrp}\` — **$${totalIva.toLocaleString('es-CL')} IVA inc.**) para retiro aquí: ${ultItem?.urlProductoWoo}`;
+    } else if (modalidad === 'retiro_bodega') {
       respuestaTexto =
         `📍 **Retiro en nuestra sucursal (Enrique Olivares 224, La Florida — $0 costo de envío):**\n` +
         `${promesaEntrega.textoRetiroCarrito}.\n` +
         `Al ingresar al link de tu **${nombreLimpioUlt}** (\`${ultItem?.skuPublicoFrp}\` — **$${totalIva.toLocaleString('es-CL')} IVA inc.**) podrás seleccionar retiro en tienda y finalizar tu compra directo en la web:\n` +
         `👉 ${ultItem?.urlProductoWoo}`;
+    } else if (bateriaConOtrosEntrega) {
+      const totalSinBateriaIva = itemsNoBateriaEntrega.reduce(
+        (acc, it) => acc + Number(it.precioVentaConIva || 0),
+        0
+      );
+      respuestaTexto =
+        `⚠️ **Nota sobre la batería:** La **batería** se entrega **exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** (nunca por despacho); el resto de tus productos se despacha en un **pedido aparte**.\n` +
+        `🚚 **Valor referencial de envío a ${nombreComuna} (resto del pedido):** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'}).\n` +
+        `• **Productos despachables:** $${totalSinBateriaIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **~$${(totalSinBateriaIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**`;
     } else {
       respuestaTexto =
         `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express).\n` +
@@ -2985,6 +3578,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
     return {
       vehiculoDetectado: sesion.vehiculoContexto || null,
       carritoCotizado: carritoActual,
+      variantesPendientesEleccion: !yaSeConservaronVariantes1Turno
+        ? variantesPendientesActivas || null
+        : null,
+      variantesPendientesConservar1TurnoConsumido:
+        !yaSeConservaronVariantes1Turno && Boolean(variantesPendientesActivas),
       comunaCliente: nombreComuna,
       modalidadEntrega: modalidad,
       pedidoActivo: sesion.pedidoActivo || null,
@@ -3010,13 +3608,143 @@ export async function ejecutarCascadaAgenteOmnicanal({
       textoMensaje: textoCombinado,
       vehiculoActual: null,
     }));
-  const cambioDeVehiculoDetectado = esCambioDeVehiculoRespectoASesion(
-    vehiculoExplicitoEnTurno,
-    sesion.vehiculoContexto || null
+  const MODELOS_GENERICOS_NO_SOBRESCRIBEN = new Set([
+    'TRUCK', 'VAN', 'CARGO', 'PICKUP', 'MINIBUS', 'FURGON', 'CAMION', 'CAMIONETA', 'SEDAN', 'SUV', 'BOX', 'CHASIS',
+  ]);
+  const modExpBase = String(vehiculoExplicitoEnTurno?.modelo || '')
+    .trim()
+    .toUpperCase()
+    .split(/[\s-]+/)[0] || '';
+  const modSesBase = String(sesion.vehiculoContexto?.modelo || '')
+    .trim()
+    .toUpperCase()
+    .split(/[\s-]+/)[0] || '';
+  const marcaExpUpper = String(vehiculoExplicitoEnTurno?.marca || '').trim().toUpperCase();
+  const marcaSesUpper = String(sesion.vehiculoContexto?.marca || '').trim().toUpperCase();
+  const marcaExplicitaEnTexto = MARCAS_CONOCIDAS.some((m) =>
+    new RegExp(`\\b${m}\\b`, 'i').test(
+      normalizarTextoAutomotriz(textoCombinado)
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    )
   );
-  // Si el cliente cambió a un auto distinto (o acaba de enviar la foto del padrón corrigiendo un vehículo previo),
-  // limpiar el carrito cotizado del auto anterior, pero rescatar el repuesto que estaba buscando si venía de un turno sin stock
-  if (cambioDeVehiculoDetectado) {
+  const esMismaMarcaOSinMarcaExplicita =
+    !marcaExplicitaEnTexto ||
+    !marcaExpUpper ||
+    marcaExpUpper === 'MULTIMARCA' ||
+    !marcaSesUpper ||
+    marcaSesUpper === 'MULTIMARCA' ||
+    marcaExpUpper === marcaSesUpper;
+
+  // "TRUCK", "VAN", "CARGO", etc. solo se ignoran cuando la marca del turno es la misma de la sesión o no se menciona marca.
+  // Si el cliente menciona explícitamente otra marca (ej. sesión FOTON MIDI, mensaje "ahora busco para mi DFSK Truck"), es un cambio de vehículo normal.
+  const esGenericoSobreModeloPrevio =
+    Boolean(modSesBase) &&
+    Boolean(modExpBase) &&
+    MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(modExpBase) &&
+    esMismaMarcaOSinMarcaExplicita &&
+    !vehiculoExplicitoEnTurno?.patente;
+
+  // Resolución de una pregunta de conflicto pendiente del turno inmediatamente anterior ("El Changan" vs "El Foton")
+  const ultimoMsgAgenteConf = Array.isArray(sesion.mensajes)
+    ? [...sesion.mensajes].reverse().find((m) => m.autor === 'agente_ia' || m.rol === 'agente')
+    : null;
+  const conflictoPrevioActivo =
+    sesion.vehiculoContexto?.conflictoModelo ||
+    (ultimoMsgAgenteConf?.trazaCascada?.accionTomada === 'confirmacion_conflicto_modelo'
+      ? ultimoMsgAgenteConf.trazaCascada.conflictoModelo || null
+      : null);
+
+  let resolvioConflictoAFavorNuevo = false;
+  let resolvioConflictoAFavorPrevio = false;
+  if (conflictoPrevioActivo) {
+    const upperRespConf = normalizarTextoAutomotriz(textoCombinado)
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const mNuevo = String(conflictoPrevioActivo.marcaMencionada || '').toUpperCase();
+    const modNuevo = String(conflictoPrevioActivo.modeloMencionado || '').toUpperCase();
+    const mPrev = String(conflictoPrevioActivo.marcaPrevia || '').toUpperCase();
+    const modPrev = String(conflictoPrevioActivo.modeloPrevio || '').toUpperCase();
+    const nombraNuevo =
+      (mNuevo && new RegExp(`\\b${mNuevo}\\b`).test(upperRespConf)) ||
+      (modNuevo && new RegExp(`\\b${modNuevo}\\b`).test(upperRespConf));
+    const nombraPrevio =
+      (mPrev && new RegExp(`\\b${mPrev}\\b`).test(upperRespConf)) ||
+      (modPrev && new RegExp(`\\b${modPrev}\\b`).test(upperRespConf));
+    if (nombraNuevo && !nombraPrevio) {
+      resolvioConflictoAFavorNuevo = true;
+    } else if (nombraPrevio && !nombraNuevo) {
+      resolvioConflictoAFavorPrevio = true;
+    }
+  }
+
+  const infoRepuestoPreliminarTurno = extraerRepuestoYCategoria(textoCombinado, vehiculoExplicitoEnTurno);
+  const tienePiezaNuevaEnMensajeActual = contieneRepuestoRealOCodigo(
+    textoCombinado,
+    infoRepuestoPreliminarTurno.tokensRepuesto
+  );
+  const pideCambioVehiculoConNuevaBusqueda =
+    /\b(AHORA\s+BUSCO|AHORA\s+NECESITO|TAMBIEN\s+BUSCO|PARA\s+OTRO\s+AUTO|PARA\s+MI\s+OTR[OA])\b/i.test(
+      textoCombinado
+    );
+
+  const cambioDeVehiculoDetectado = resolvioConflictoAFavorPrevio
+    ? false
+    : resolvioConflictoAFavorNuevo
+      ? true
+      : esGenericoSobreModeloPrevio
+        ? false
+        : esCambioDeVehiculoRespectoASesion(
+            vehiculoExplicitoEnTurno,
+            sesion.vehiculoContexto || null
+          );
+
+  let conflictoModeloPendientePregunta = null;
+  // Si ya había un modelo resuelto en sesión y el cliente nombra otro modelo sin patente,
+  // sin estar resolviendo el conflicto y sin estar pidiendo directamente una pieza nueva con marca explícita ("ahora busco guardafango para mi DFSK Truck"),
+  // conservar el modelo previo + el año y preguntar al cliente antes de reemplazarlo.
+  if (
+    cambioDeVehiculoDetectado &&
+    !resolvioConflictoAFavorNuevo &&
+    !resolvioConflictoAFavorPrevio &&
+    sesion.vehiculoContexto?.modelo &&
+    vehiculoExplicitoEnTurno?.modelo &&
+    !vehiculoExplicitoEnTurno?.patente &&
+    !(
+      !esMismaMarcaOSinMarcaExplicita &&
+      (MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(modExpBase) ||
+        tienePiezaNuevaEnMensajeActual ||
+        pideCambioVehiculoConNuevaBusqueda)
+    )
+  ) {
+    conflictoModeloPendientePregunta = {
+      marcaPrevia: sesion.vehiculoContexto.marca,
+      modeloPrevio: sesion.vehiculoContexto.modelo,
+      anioPrevio: sesion.vehiculoContexto.anio || null,
+      marcaMencionada: vehiculoExplicitoEnTurno.marca || sesion.vehiculoContexto.marca,
+      modeloMencionado: vehiculoExplicitoEnTurno.modelo,
+    };
+  }
+  // Si el cliente cambió a un auto distinto (y no quedó frenado en pregunta de conflicto),
+  // limpiar el carrito cotizado del auto anterior, pero rescatar el repuesto que estaba buscando (de repuestoPendienteContexto, confirmacionMesaWspPendiente o carrito previo)
+  if (cambioDeVehiculoDetectado && !conflictoModeloPendientePregunta) {
+    const piezaActivaRescate = obtenerPiezaBaseActivaEnSesion(sesion);
+    const ultItemCarroPrev =
+      Array.isArray(sesion.carritoCotizado) && sesion.carritoCotizado.length > 0
+        ? sesion.carritoCotizado[sesion.carritoCotizado.length - 1]
+        : null;
+    const resumenItemCarroPrev = ultItemCarroPrev
+      ? String(ultItemCarroPrev.subConsultaResumen || '')
+          .trim() ||
+        String(ultItemCarroPrev.nombre || '')
+          .toUpperCase()
+          .split(/\s+PARA\s+/)[0]
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
     const repuestoRescatadoDePendiente =
       sesion.repuestoPendienteContexto ||
       (sesion.confirmacionMesaWspPendiente?.resumenFaltantes
@@ -3027,7 +3755,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
             resumenRepuesto: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
             textoOriginal: sesion.confirmacionMesaWspPendiente.resumenFaltantes,
           }
-        : null);
+        : resumenItemCarroPrev
+          ? {
+              tokensRepuesto: resumenItemCarroPrev.split(/\s+/).filter(Boolean),
+              resumenRepuesto: resumenItemCarroPrev,
+              textoOriginal: resumenItemCarroPrev,
+            }
+          : piezaActivaRescate
+            ? {
+                tokensRepuesto: [piezaActivaRescate],
+                resumenRepuesto: piezaActivaRescate,
+                textoOriginal: piezaActivaRescate,
+              }
+            : null);
     carritoActual = [];
     sesion = {
       ...sesion,
@@ -3036,31 +3776,65 @@ export async function ejecutarCascadaAgenteOmnicanal({
       confirmacionMesaWspPendiente: null,
     };
   }
-  let vehiculo =
-    vehiculoFotoEfectivo ||
-    (await resolverVehiculoOmnicanal({
-      patenteInput: patenteFotoEfectiva,
-      textoMensaje: textoCombinado,
-      vehiculoActual: cambioDeVehiculoDetectado ? null : sesion.vehiculoContexto || null,
-    }));
+  let vehiculo = resolvioConflictoAFavorPrevio
+    ? {
+        ...(sesion.vehiculoContexto || {}),
+        conflictoModelo: undefined,
+      }
+    : resolvioConflictoAFavorNuevo && conflictoPrevioActivo
+      ? {
+          patente: '',
+          marca: conflictoPrevioActivo.marcaMencionada || vehiculoExplicitoEnTurno?.marca || 'MULTIMARCA',
+          modelo: conflictoPrevioActivo.modeloMencionado || vehiculoExplicitoEnTurno?.modelo || '',
+          anio: vehiculoExplicitoEnTurno?.anio || null,
+          motor: vehiculoExplicitoEnTurno?.motor || '',
+          vin: '',
+          fuente: 'inferido_mensaje',
+        }
+      : vehiculoFotoEfectivo ||
+        (await resolverVehiculoOmnicanal({
+          patenteInput: patenteFotoEfectiva,
+          textoMensaje: textoCombinado,
+          vehiculoActual:
+            cambioDeVehiculoDetectado && !conflictoModeloPendientePregunta
+              ? null
+              : sesion.vehiculoContexto || null,
+        }));
 
   // Si ya había un vehículo en sesión y el cliente envía padrón o menciona año/motor/VIN sin cambiar de auto,
-  // enriquecer el vehículo en sesión con los nuevos datos extraídos (ej: año 2019, motor 2PX707, chasis LGJF1EE28KT351963)
-  if (!cambioDeVehiculoDetectado && sesion.vehiculoContexto && (vehiculoFotoEfectivo || vehiculoExplicitoEnTurno)) {
+  // enriquecer el vehículo en sesión con los nuevos datos extraídos sin reemplazar un modelo ya resuelto ni borrar el año
+  if (
+    (!cambioDeVehiculoDetectado || conflictoModeloPendientePregunta) &&
+    !resolvioConflictoAFavorPrevio &&
+    sesion.vehiculoContexto &&
+    (vehiculoFotoEfectivo || vehiculoExplicitoEnTurno)
+  ) {
     const baseV = sesion.vehiculoContexto;
     const extraV = vehiculoFotoEfectivo || vehiculoExplicitoEnTurno || {};
+    const extraModBase = String(extraV.modelo || '').trim().toUpperCase().split(/[\s-]+/)[0] || '';
+    const baseModBase = String(baseV.modelo || '').trim().toUpperCase().split(/[\s-]+/)[0] || '';
+    const conservarModeloBase =
+      Boolean(baseV.modelo) &&
+      ((MODELOS_GENERICOS_NO_SOBRESCRIBEN.has(extraModBase) && esMismaMarcaOSinMarcaExplicita) ||
+        Boolean(conflictoModeloPendientePregunta) ||
+        (baseModBase && extraModBase && baseModBase !== extraModBase && !extraV.patente));
     vehiculo = {
       ...baseV,
       ...extraV,
-      marca: extraV.marca || baseV.marca,
-      modelo:
-        extraV.modelo && String(extraV.modelo).length >= String(baseV.modelo || '').length
+      marca:
+        conservarModeloBase && baseV.marca && baseV.marca !== 'MULTIMARCA'
+          ? baseV.marca
+          : extraV.marca || baseV.marca,
+      modelo: conservarModeloBase
+        ? baseV.modelo
+        : extraV.modelo && String(extraV.modelo).length >= String(baseV.modelo || '').length
           ? extraV.modelo
           : baseV.modelo || extraV.modelo,
-      anio: extraV.anio || baseV.anio || null,
+      anio: conservarModeloBase ? baseV.anio || extraV.anio || null : extraV.anio || baseV.anio || null,
       motor: extraV.motor || baseV.motor || null,
       vin: extraV.vin || baseV.vin || null,
       patente: extraV.patente || baseV.patente || null,
+      ...(conflictoModeloPendientePregunta ? { conflictoModelo: conflictoModeloPendientePregunta } : {}),
     };
   }
 
@@ -3098,6 +3872,83 @@ export async function ejecutarCascadaAgenteOmnicanal({
     }
   }
 
+  // Si hubo conflicto de modelo (ej. tenía un vehículo ya resuelto y nombró otro modelo sin patente),
+  // conservar el modelo previo y el año, y preguntar al cliente antes de reemplazarlo.
+  if (conflictoModeloPendientePregunta && modoForzado === 'auto') {
+    const infoRepConf = extraerRepuestoYCategoria(textoCombinado, vehiculo);
+    const ultItemCarroConf =
+      (Array.isArray(carritoActual) && carritoActual.length > 0
+        ? carritoActual[carritoActual.length - 1]
+        : null) ||
+      (Array.isArray(variantesPendientesActivas) && variantesPendientesActivas.length > 0
+        ? variantesPendientesActivas[0]
+        : null);
+    const resumenItemCarroConf = ultItemCarroConf
+      ? String(ultItemCarroConf.subConsultaResumen || '').trim() ||
+        String(ultItemCarroConf.nombre || '')
+          .toUpperCase()
+          .split(/\s+PARA\s+/)[0]
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
+    const repuestoPendienteConf =
+      infoRepConf.tokensRepuesto.length > 0 &&
+      contieneRepuestoRealOCodigo(textoCombinado, infoRepConf.tokensRepuesto)
+        ? {
+            tokensRepuesto: infoRepConf.tokensRepuesto,
+            resumenRepuesto: infoRepConf.resumenRepuesto,
+            textoOriginal: textoBruto,
+          }
+        : sesion.repuestoPendienteContexto ||
+          (resumenItemCarroConf
+            ? {
+                tokensRepuesto: resumenItemCarroConf.split(/\s+/).filter(Boolean),
+                resumenRepuesto: resumenItemCarroConf,
+                textoOriginal: resumenItemCarroConf,
+              }
+            : null);
+    const etiquetaPrev = [
+      conflictoModeloPendientePregunta.marcaPrevia || conflictoModeloPendientePregunta.marca,
+      conflictoModeloPendientePregunta.modeloPrevio,
+      conflictoModeloPendientePregunta.anioPrevio
+        ? `(${conflictoModeloPendientePregunta.anioPrevio})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const etiquetaNuevo = [
+      conflictoModeloPendientePregunta.marcaMencionada || conflictoModeloPendientePregunta.marca,
+      conflictoModeloPendientePregunta.modeloMencionado,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const respuestaConflicto = `Tengo registrado tu **${etiquetaPrev}** en esta conversación, pero veo que mencionas **${etiquetaNuevo}**. ¿Buscas el repuesto para tu **${etiquetaPrev}** o prefieres cambiar de vehículo a **${etiquetaNuevo}**?`;
+    return {
+      vehiculoDetectado: vehiculo,
+      carritoCotizado: carritoActual,
+      comunaCliente: sesion.comunaCliente || null,
+      modalidadEntrega: sesion.modalidadEntrega || null,
+      pedidoActivo: sesion.pedidoActivo || null,
+      flujoCompra: estadoFlujoCompra,
+      repuestoPendienteContexto: repuestoPendienteConf,
+      confirmacionMesaWspPendiente: sesion.confirmacionMesaWspPendiente || null,
+      escalamientosAbiertos: sesion.escalamientosAbiertos || [],
+      solicitudesWspAbiertas: sesion.solicitudesWspAbiertas || [],
+      respuestaTexto: respuestaConflicto,
+      trazaCascada: {
+        accionTomada: 'confirmacion_conflicto_modelo',
+        intencionConversacional: 'CONFLICTO_MODELO_VEHICULO',
+        vehiculoDetectado: vehiculo,
+        conflictoModelo: conflictoModeloPendientePregunta,
+        reglasConocimientoAplicadas: [],
+        candidatosInventario: [],
+        escalamientoCreado: null,
+        solicitudWspCreada: null,
+      },
+    };
+  }
+
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
@@ -3108,6 +3959,55 @@ export async function ejecutarCascadaAgenteOmnicanal({
     analisisNegacionTurno.textoSinNegaciones,
     vehiculo
   );
+  const ahoraReferenciaMs =
+    Number(sesion.ahoraReferenciaMs) ||
+    (sesion.ahoraReferenciaIso ? Date.parse(sesion.ahoraReferenciaIso) : 0) ||
+    Date.now();
+  let repuestoPendienteSesionEfectivo =
+    minutosInactivoActual <= 30 ? sesion.repuestoPendienteContexto || null : null;
+  if (
+    !repuestoPendienteSesionEfectivo?.resumenRepuesto &&
+    minutosInactivoActual <= 30 &&
+    carritoActual.length === 0 &&
+    Array.isArray(sesion?.mensajes) &&
+    sesion.mensajes.length > 0
+  ) {
+    for (let idxMsg = sesion.mensajes.length - 1; idxMsg >= 0; idxMsg--) {
+      const mAnt = sesion.mensajes[idxMsg];
+      if (!mAnt) continue;
+      // Si hubo una cotización confirmada en carrito entre ese mensaje y el turno actual (sin ser conflicto de modelo), detener búsqueda
+      if (
+        !resolvioConflictoAFavorNuevo &&
+        !resolvioConflictoAFavorPrevio &&
+        (mAnt.autor === 'agente_ia' || mAnt.rol === 'agente') &&
+        Array.isArray(mAnt.trazaCascada?.candidatosInventario) &&
+        mAnt.trazaCascada.candidatosInventario.length > 0 &&
+        Number(mAnt.trazaCascada?.totalCarritoConIva ?? 1) > 0
+      ) {
+        break;
+      }
+      if (mAnt.autor !== 'cliente' || !mAnt.texto || /^\[Foto\b/i.test(String(mAnt.texto).trim())) {
+        continue;
+      }
+      const tsMsg = Date.parse(mAnt.creadoEn || '') || 0;
+      if (tsMsg > 0 && ahoraReferenciaMs - tsMsg > 30 * 60 * 1000) {
+        break;
+      }
+      const infoAnt = extraerRepuestoYCategoria(String(mAnt.texto || ''), vehiculo);
+      if (
+        infoAnt.tokensRepuesto.length > 0 &&
+        contieneRepuestoRealOCodigo(String(mAnt.texto || ''), infoAnt.tokensRepuesto)
+      ) {
+        repuestoPendienteSesionEfectivo = {
+          tokensRepuesto: infoAnt.tokensRepuesto,
+          resumenRepuesto: infoAnt.resumenRepuesto,
+          textoOriginal: String(mAnt.texto || ''),
+        };
+        break;
+      }
+    }
+  }
+
   const clasificacion = clasificarIntencionConversacional({
     textoBruto: analisisNegacionTurno.textoSinNegaciones,
     vehiculoMensajeActual: vehiculoExplicitoEnTurno,
@@ -3115,12 +4015,27 @@ export async function ejecutarCascadaAgenteOmnicanal({
     tokensRepuesto: infoRepuestoActual.tokensRepuesto,
     resumenRepuesto: infoRepuestoActual.resumenRepuesto,
     tieneFoto: Boolean(fotoUrl),
-    sesion: { ...sesion, carritoCotizado: carritoActual },
+    sesion: {
+      ...sesion,
+      carritoCotizado: carritoActual,
+      repuestoPendienteContexto: repuestoPendienteSesionEfectivo,
+    },
   });
 
-  // Si la oración del cliente es conversacional o correctiva (3+ palabras), consultar en paralelo al motor NLU Gemini 2.5 Flash del Agente 1
+  if (
+    (resolvioConflictoAFavorNuevo || resolvioConflictoAFavorPrevio) &&
+    repuestoPendienteSesionEfectivo?.resumenRepuesto
+  ) {
+    clasificacion.tipo = 'BUSQUEDA_CATALOGO';
+    clasificacion.usarRepuestoPendiente = true;
+    clasificacion.repuestoCombinado = repuestoPendienteSesionEfectivo;
+  }
+  let nluGeminiCrudo = null;
+  let geminiDisponibleTurno = false;
+  const modoNluGemini = obtenerModoGeminiComponente('GEMINI_NLU_MODO');
   // para asegurar que entendió toda la frase (exclusiones, intención real y comuna si la mencionó).
   if (
+    modoNluGemini !== 'off' &&
     modoForzado === 'auto' &&
     String(textoBruto || '').trim().split(/\s+/).length >= 3 &&
     (analisisNegacionTurno.esFraseCorrectiva ||
@@ -3133,7 +4048,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
       sesion: { ...sesion, carritoCotizado: carritoActual },
       vehiculoActual: vehiculo,
     });
+    nluGeminiCrudo = nluGemini || null;
     if (nluGemini) {
+      geminiDisponibleTurno = true;
+    }
+    if (nluGemini && modoNluGemini === 'on') {
       if (Array.isArray(nluGemini.repuestoBuscado?.palabrasExcluidas)) {
         for (const ex of nluGemini.repuestoBuscado.palabrasExcluidas) {
           const exUp = String(ex || '').trim().toUpperCase();
@@ -3252,7 +4171,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
     let hechoBase = '';
     let accionTomadaConv = 'intencion_contextual_agente1';
     let pedidoActualizado = sesion.pedidoActivo || null;
-    let repuestoPendienteNuevo = sesion.repuestoPendienteContexto || null;
+    let repuestoPendienteNuevo = repuestoPendienteSesionEfectivo || null;
     let reiniciarVehiculo = false;
 
     if (clasificacion.tipo === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA') {
@@ -3388,100 +4307,115 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `Nuestro horario en **Enrique Olivares 224, La Florida** es: **Lunes a Jueves** 9:30 a 18:00 hrs, **Viernes** 9:30 a 17:00 hrs y **Sábado** 9:30 a 14:00 hrs.`;
     } else if (clasificacion.tipo === 'CONSULTA_RETIRO_DESPACHO') {
       accionTomadaConv = 'consulta_retiro_despacho';
+      const itemsBateriaCons = carritoActual.filter((it) => esItemBateriaAutomotriz(it));
+      const itemsNoBateriaCons = carritoActual.filter((it) => !esItemBateriaAutomotriz(it));
       const prom = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
       });
-      const preguntaSiIncluyeEnvio =
-        /\b(INCLUIDO|INCLUYE|CON\s+ENV[IÍ]O|ENV[IÍ]O\s+APARTE|ENV[IÍ]O\s+GRATIS)\b/i.test(
-          textoBruto
-        ) && /\b(ENV[IÍ]O|DESPACHO)\b/i.test(textoBruto);
-      const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
-        textoBruto
-      );
-      if (preguntaSiIncluyeEnvio) {
-        const ultItemEnv = carritoActual[carritoActual.length - 1];
-        const totalRepuestosIva = carritoActual.reduce(
-          (acc, it) => acc + Number(it.precioVentaConIva || 0),
-          0
-        );
-        if (sesion.comunaCliente && carritoActual.length > 0) {
-          const cotRef = cotizarDespachoAnticipado({
-            direccionOComuna: sesion.comunaCliente,
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
-          hechoBase =
-            `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
-            `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
-            `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.\n` +
-            (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
-        } else {
-          hechoBase =
-            `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):\n` +
-            `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
-            `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
-            `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
-            `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
-        }
-      } else if (preguntaPorEnvio) {
-        if (sesion.comunaCliente && carritoActual.length > 0) {
-          const cotRef = cotizarDespachoAnticipado({
-            direccionOComuna: sesion.comunaCliente,
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const costoEnv = Number(cotRef.costoDespachoConIva || 0);
-          const rangoTxt = cotRef.rangoReferencialTexto
-            ? ` (rango referencial **${cotRef.rangoReferencialTexto}**)`
+      if (itemsBateriaCons.length > 0 && itemsNoBateriaCons.length === 0) {
+        const ultBat = itemsBateriaCons[itemsBateriaCons.length - 1];
+        hechoBase =
+          `📍 **Solo Retiro en La Florida (Baterías):** Por normativa de transporte, las **baterías se entregan exclusivamente con retiro en nuestra sucursal de Enrique Olivares 224, La Florida** y nunca por despacho.\n` +
+          `• **Horario de retiro:** ${prom.textoRetiroCarrito}.\n` +
+          (ultBat?.urlProductoWoo ? `👉 Reservar para retiro aquí: ${ultBat.urlProductoWoo}` : '');
+      } else {
+        const notaBatAparte =
+          itemsBateriaCons.length > 0
+            ? `\n⚠️ **Nota sobre la batería:** La **batería** tiene **solo retiro en Enrique Olivares 224, La Florida** (nunca despacho); el resto de tus productos se despacha en un **pedido aparte**.`
             : '';
-          const totalRepuestosIva = carritoActual.reduce(
+        const preguntaSiIncluyeEnvio =
+          /\b(INCLUIDO|INCLUYE|CON\s+ENV[IÍ]O|ENV[IÍ]O\s+APARTE|ENV[IÍ]O\s+GRATIS)\b/i.test(
+            textoBruto
+          ) && /\b(ENV[IÍ]O|DESPACHO)\b/i.test(textoBruto);
+        const preguntaPorEnvio = /\b(ENV[IÍ]O|ENVIAN|DESPACHO|DESPACHAN|DELIVERY|LLEGA|LLEGAR)\b/i.test(
+          textoBruto
+        );
+        const baseItemsEnvio = itemsNoBateriaCons.length > 0 ? itemsNoBateriaCons : carritoActual;
+        if (preguntaSiIncluyeEnvio) {
+          const ultItemEnv = baseItemsEnvio[baseItemsEnvio.length - 1];
+          const totalRepuestosIva = baseItemsEnvio.reduce(
             (acc, it) => acc + Number(it.precioVentaConIva || 0),
             0
           );
-          const ultItemEnv = carritoActual[carritoActual.length - 1];
-          hechoBase =
-            `🚚 **Valor referencial de envío a ${sesion.comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
-            `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
-            (ultItemEnv?.urlProductoWoo
-              ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
-              : '');
+          if (sesion.comunaCliente && baseItemsEnvio.length > 0) {
+            const cotRef = cotizarDespachoAnticipado({
+              direccionOComuna: sesion.comunaCliente,
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+            hechoBase =
+              `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
+              `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
+              `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.${notaBatAparte}\n` +
+              (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
+          } else {
+            hechoBase =
+              `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):${notaBatAparte}\n` +
+              `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
+              `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
+              `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
+              `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
+          }
+        } else if (preguntaPorEnvio) {
+          if (sesion.comunaCliente && baseItemsEnvio.length > 0) {
+            const cotRef = cotizarDespachoAnticipado({
+              direccionOComuna: sesion.comunaCliente,
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const costoEnv = Number(cotRef.costoDespachoConIva || 0);
+            const rangoTxt = cotRef.rangoReferencialTexto
+              ? ` (rango referencial **${cotRef.rangoReferencialTexto}**)`
+              : '';
+            const totalRepuestosIva = baseItemsEnvio.reduce(
+              (acc, it) => acc + Number(it.precioVentaConIva || 0),
+              0
+            );
+            const ultItemEnv = baseItemsEnvio[baseItemsEnvio.length - 1];
+            hechoBase =
+              `🚚 **Valor referencial de envío a ${sesion.comunaCliente}:** **~$${costoEnv.toLocaleString('es-CL')} IVA inc.**${rangoTxt} (${cotRef.tiempoEstimado || '24 a 48 hrs'}).\n` +
+              `• **Repuesto:** $${totalRepuestosIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**${notaBatAparte}\n` +
+              (ultItemEnv?.urlProductoWoo
+                ? `👉 Puedes comprarlo directo aquí: ${ultItemEnv.urlProductoWoo}`
+                : '');
+          } else {
+            const cotRmRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Santiago Centro (RM)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const cotCentroRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Valparaíso (V Región)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            const cotRegRef = cotizarDespachoAnticipado({
+              direccionOComuna: 'Concepción (VIII Región)',
+              itemsCarrito: baseItemsEnvio,
+              nodosActivos: nodosDespachoActivos,
+              modalidad: 'Despacho a domicilio',
+            });
+            hechoBase =
+              `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
+              `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
+              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
+              `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
+              (carritoActual.length > 0
+                ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.${notaBatAparte}\n\n`
+                : '\n') +
+              `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor referencial de tu comuna ahora mismo?`;
+          }
         } else {
-          const cotRmRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Santiago Centro (RM)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const cotCentroRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Valparaíso (V Región)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
-          const cotRegRef = cotizarDespachoAnticipado({
-            direccionOComuna: 'Concepción (VIII Región)',
-            itemsCarrito: carritoActual,
-            nodosActivos: nodosDespachoActivos,
-            modalidad: 'Despacho a domicilio',
-          });
           hechoBase =
-            `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
-            `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
-            `• **Zona Centro (V, VI, VII y IV Región — ej. Viña, Limache, Rancagua, Talca, La Serena):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
-            `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
-            (carritoActual.length > 0
-              ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.\n\n`
-              : '\n') +
-            `¿A qué **comuna o ciudad** necesitas el envío para calcularte el valor referencial de tu comuna ahora mismo?`;
+            carritoActual.length > 0
+              ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}${notaBatAparte}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
+              : `${prom.resumenReglasCliente}`;
         }
-      } else {
-        hechoBase =
-          carritoActual.length > 0
-            ? `📍 **Para el repuesto de tu cotización:** ${prom.textoRetiroCarrito}\n¿Prefieres retirarlo en nuestra tienda de La Florida o que te calculemos el envío a tu comuna/ciudad?`
-            : `${prom.resumenReglasCliente}`;
       }
     } else if (clasificacion.tipo === 'CONSULTA_SUCURSAL') {
       accionTomadaConv = 'consulta_sucursal';
@@ -3514,6 +4448,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'SOLO_VEHICULO_SIN_REPUESTO',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
         lecturaImagenIa: lecturaFotoEfectiva,
@@ -3538,6 +4473,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'FOTO_SIN_REPUESTO_IDENTIFICADO',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
         lecturaImagenIa: lecturaFotoEfectiva,
@@ -3547,6 +4483,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       hechoBase = construirRespuestaAgente1Recepcion({
         intencion: 'SALUDO_O_CONVERSACION_INICIAL',
         vehiculo,
+        repuestoDetectado: repuestoPendienteNuevo,
         carritoCotizado: carritoActual,
         textoCliente: textoBruto,
       });
@@ -3591,6 +4528,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
       vehiculoDetectado: vehiculo,
       reiniciarVehiculo,
       carritoCotizado: carritoActual,
+      variantesPendientesEleccion:
+        reiniciarVehiculo || yaSeConservaronVariantes1Turno
+          ? null
+          : variantesPendientesActivas || null,
+      variantesPendientesConservar1TurnoConsumido:
+        !reiniciarVehiculo &&
+        !yaSeConservaronVariantes1Turno &&
+        Boolean(variantesPendientesActivas),
       comunaCliente: reiniciarVehiculo ? null : sesion.comunaCliente || null,
       modalidadEntrega: reiniciarVehiculo ? null : sesion.modalidadEntrega || null,
       pedidoActivo: pedidoActualizado,
@@ -3604,6 +4549,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         accionTomada: accionTomadaConv,
         intencionConversacional: clasificacion.tipo,
         vehiculoDetectado: vehiculo,
+        nluGemini: nluGeminiCrudo,
+        geminiDisponible: geminiDisponibleTurno,
         reglasConocimientoAplicadas: [],
         candidatosInventario: pideFotoEnMensaje ? carritoActual : [],
         escalamientoCreado: null,
@@ -3634,6 +4581,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
   const subConsultasSinStock = [];
+  const trazaBusquedaPorSub = [];
+  let hayVariantesEmpatadasGlobal = false;
   const baseUrlTienda = obtenerUrlBaseTiendaWoo();
 
   for (const sub of subConsultas) {
@@ -3676,108 +4625,27 @@ export async function ejecutarCascadaAgenteOmnicanal({
           nombreRepuesto: r.regla.nombreRepuesto || '',
           explicacionExperta: r.regla.explicacionExperta || '',
           proveedorNombre: r.regla.proveedorNombre || '',
+          proveedorNombreCliente: 'Bodega FácilRepuestos',
           precioVentaFrp: Number(r.regla.precioVentaFrp || 0),
         });
       }
     }
 
     // 3.A) Buscar en Catálogo Unificado Multi-Proveedor (`inventario`)
-    const PIEZAS_CLAVE_NOMBRE = [
-      'PARACHOQUE',
-      'NEBLINERO',
-      'MENSULA',
-      'OPTICO',
-      'AMORTIGUADOR',
-      'PASTILLAS',
-      'DISCO',
-      'BANDEJA',
-      'RADIADOR',
-      'EMBRAGUE',
-      'ESPEJO',
-      'CAPOT',
-      'TAPABARRO',
-      'MASCARA',
-      'FRONTAL',
-      'CULATA',
-      'ALTERNADOR',
-      'CREMALLERA',
-      'HOMOCINETICA',
-      'MAZA',
-      'ROTULA',
-      'BIELETA',
-      'TERMINAL',
-      'AXIAL',
-      'CAZOLETA',
-      'BUJIA',
-      'BOBINA',
-      'BOMBA',
-      'TERMOSTATO',
-      'FILTRO',
-      'SOPORTE',
-      'RETEN',
-      'EMPAQUETADURA',
-      'PISTON',
-      'ANILLO',
-      'VALVULA',
-      'CORREA',
-      'CADENA',
-      'TENSOR',
-      'CALIPER',
-      'TAMBOR',
-      'BALATA',
-      'MANILLA',
-      'PORTALON',
-      'PIOLA',
-      'INYECTOR',
-      'CINTA',
-      'AIRBAG',
-      'TELECOMANDO',
-      'SENSOR',
-      'SONDA',
-      'MULTIPLE',
-      'CONDENSADOR',
-      'ELECTROVENTILADOR',
-      'COMPRESOR',
-      'VOLANTE',
-      'CIGUENAL',
-      'EJE',
-      'CARDAN',
-      'DIFERENCIAL',
-      'SERVOFRENO',
-      'PALIER',
-      'SEMIEJE',
-      'TRIPOIDE',
-      'HORQUILLA',
-      'PRENSA',
-      'ESPIRAL',
-      'INTERCOOLER',
-      'TURBO',
-      'CABLE',
-      'CILINDRO',
-      'CHAPA',
-      'BISAGRA',
-      'PARABRISAS',
-      'LUNETA',
-      'PISADERA',
-      'REJILLA',
-      'GRILLA',
-      'METAL',
-      'RODAMIENTO',
-      'FAROL',
-      'DEPOSITO',
-      'GUARDAFANGO',
-      'EMBELLECEDOR',
-      'MOLDURA',
-      'MARCO',
-      'REFLECTANTE',
-      'BISEL',
-      'PASADOR',
-      'DAMPER',
-      'DEPRESOR',
-    ];
     const skuBuscadoExplicito =
       sub.tokensRepuesto.find((t) => /^FRP-[A-Z]{3}-[A-Z0-9-]+$/i.test(t)) || '';
-    const piezasClaveEnSub = sub.tokensRepuesto.filter((t) => PIEZAS_CLAVE_NOMBRE.includes(t));
+    const piezasClaveEnSub = Array.from(
+      new Set(
+        sub.tokensRepuesto
+          .map((t) => {
+            const sing = normalizarTokenPiezaSingular(t);
+            if (PIEZAS_CLAVE_NOMBRE.includes(t)) return t === 'MASA' ? 'MAZA' : t;
+            if (PIEZAS_CLAVE_NOMBRE.includes(sing)) return sing;
+            return null;
+          })
+          .filter(Boolean)
+      )
+    );
     const pideReversa = sub.tokensRepuesto.includes('REVERSA');
     let pideIzquierdo = sub.tokensRepuesto.some((t) => /^(IZQUIERD[OA]S?|LH|PILOTO|CONDUCTOR)$/.test(t));
     let pideDerecho = sub.tokensRepuesto.some((t) => /^(DERECH[OA]S?|RH|COPILOTO|ACOMPANANTE)$/.test(t));
@@ -3798,12 +4666,36 @@ export async function ejecutarCascadaAgenteOmnicanal({
       else if (habiaIzquierdo && !habiaDerecho) pideIzquierdo = true;
     }
 
+    const mencionaDosDePiezaEnOriginal =
+      /(?:^|[^\d.])2\s+(?:JUEGOS?|PARES?|UNIDADES?|TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?|OPTICOS?|FAROLES?|FOCOS?|NEBLINEROS?|ESPEJOS?|MOLDURAS?|BISELES?|MARCOS?|AMORTIGUADORES?|BANDEJAS?|MENSULAS?|DISCOS?|MAZAS?|RODAMIENTOS?)\b/i.test(
+        textoBrutoBase || sub.fragmentoOriginal || ''
+      );
+    const mencionaPluralLadosEnOriginal =
+      !pideIzquierdo &&
+      !pideDerecho &&
+      (mencionaDosDePiezaEnOriginal ||
+        /\b(DELANTER[OA]S|TRASER[OA]S|GUARDAFANGOS|GUARDABARROS|TAPABARROS|AMBOS|AMBAS|PAR)\b/i.test(
+          textoBrutoBase || sub.fragmentoOriginal || ''
+        ));
+    const esConsultaGuardafangoOTapabarro =
+      !pideIzquierdo &&
+      !pideDerecho &&
+      mencionaPluralLadosEnOriginal &&
+      sub.tokensRepuesto.some((t) => /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?)$/.test(t));
     const pideAmbosLados = pideIzquierdo && pideDerecho;
     const pideParODos =
       pideAmbosLados ||
+      esConsultaGuardafangoOTapabarro ||
       (!pideIzquierdo &&
         !pideDerecho &&
-        (/\b(2|DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
+        (mencionaDosDePiezaEnOriginal ||
+          /\b(DOS|PAR|AMBOS|AMBAS)\b/i.test(sub.fragmentoOriginal || '') ||
+          (mencionaPluralLadosEnOriginal &&
+            sub.tokensRepuesto.some((t) =>
+              /^(TAPABARROS?|GUARDAFANGOS?|GUARDABARROS?|OPTICOS?|FAROLES?|FOCOS?|NEBLINEROS?|ESPEJOS?|MOLDURAS?|BISELES?|MARCOS?|AMORTIGUADORES?|BANDEJAS?)$/.test(
+                t
+              )
+            )) ||
           sub.tokensRepuesto.includes('MENSULA')));
 
     // Validador estricto del Agente 2 (aplicado tanto al catálogo local como a los SKUs sugeridos por el Co-Piloto de Luna):
@@ -3863,7 +4755,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         { cabezas: ['POLEA', 'POLEAS'], requiereAlguno: ['POLEA', 'POLEAS', 'TENSOR'] },
         { cabezas: ['TENSOR', 'TENSORES'], requiereAlguno: ['TENSOR', 'TENSORES', 'POLEA'] },
         { cabezas: ['METAL', 'METALES'], requiereAlguno: ['METAL', 'METALES', 'BANCADA'] },
-        { cabezas: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'], requiereAlguno: ['SOPORTE', 'SOPORTES', 'MENSULA', 'MENSULAS'] },
+        { cabezas: ['SOPORTE', 'SOPORTES'], requiereAlguno: ['SOPORTE', 'SOPORTES'] },
+        { cabezas: ['MENSULA', 'MENSULAS'], requiereAlguno: ['MENSULA', 'MENSULAS', 'SOPORTE', 'SOPORTES'] },
         { cabezas: ['MANGUERA', 'MANGUERAS', 'CANERIA', 'CANERIAS'], requiereAlguno: ['MANGUERA', 'CANERIA', 'TUBO', 'FLEXIBLE'] },
         { cabezas: ['DEPOSITO', 'RESERVORIO'], requiereAlguno: ['DEPOSITO', 'RESERVORIO', 'BOTELLA', 'ENVASE'] },
         { cabezas: ['TAPA', 'TAPAS'], requiereAlguno: ['TAPA', 'TAPAS'] },
@@ -3874,7 +4767,11 @@ export async function ejecutarCascadaAgenteOmnicanal({
         { cabezas: ['GUARDAPOLVO', 'GUARDAPOLVOS'], requiereAlguno: ['GUARDAPOLVO', 'FUELLE'] },
         { cabezas: ['HORQUILLA', 'HORQUILLAS'], requiereAlguno: ['HORQUILLA'] },
         { cabezas: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'], requiereAlguno: ['PIOLA', 'CABLE', 'SELECTORA'] },
-        { cabezas: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR', 'CROMADO'], requiereAlguno: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR', 'CROMADO'] },
+        { cabezas: ['MOLDURA', 'MOLDURAS'], requiereAlguno: ['MOLDURA', 'MOLDURAS'] },
+        { cabezas: ['MARCO', 'MARCOS'], requiereAlguno: ['MARCO', 'MARCOS'] },
+        { cabezas: ['BISEL', 'BISELES'], requiereAlguno: ['BISEL', 'BISELES'] },
+        { cabezas: ['EMBELLECEDOR', 'EMBELLECEDORES'], requiereAlguno: ['EMBELLECEDOR', 'EMBELLECEDORES'] },
+        { cabezas: ['CROMADO', 'CROMADOS'], requiereAlguno: ['CROMADO', 'CROMADOS'] },
         { cabezas: ['REJILLA', 'GRILLA'], requiereAlguno: ['REJILLA', 'GRILLA', 'MASCARA'] },
         { cabezas: ['REFLECTANTE', 'PASADOR'], requiereAlguno: [cabezaProducto] },
       ];
@@ -3882,6 +4779,22 @@ export async function ejecutarCascadaAgenteOmnicanal({
         if (reglaCab.cabezas.includes(cabezaProducto)) {
           const clienteLaPidio = sub.tokensRepuesto.some((t) => reglaCab.requiereAlguno.includes(t));
           if (!clienteLaPidio) return false;
+        }
+      }
+
+      // Regla B.3: Si el cliente pide un componente específico (ej. "piola de embrague", "bomba de freno", "disco de freno", "sensor de cigüeñal"),
+      // el ítem del catálogo NO puede tener como cabeza el sustantivo del subsistema ("KIT EMBRAGUE", "FRENO", "CIGUEÑAL") sin ser el componente pedido.
+      const COMPONENTES_EXIGEN_CABEZA = [
+        { pedido: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'], cabezasValidas: ['PIOLA', 'PIOLAS', 'CABLE', 'CABLES'] },
+        { pedido: ['BOMBA', 'BOMBAS', 'BOMBIN', 'CILINDRO'], cabezasValidas: ['BOMBA', 'BOMBAS', 'BOMBIN', 'CILINDRO'] },
+        { pedido: ['PASTILLA', 'PASTILLAS'], cabezasValidas: ['PASTILLA', 'PASTILLAS'] },
+        { pedido: ['HORQUILLA', 'HORQUILLAS'], cabezasValidas: ['HORQUILLA', 'HORQUILLAS'] },
+        { pedido: ['RODAMIENTO', 'RODAMIENTOS'], cabezasValidas: ['RODAMIENTO', 'RODAMIENTOS', 'MAZA', 'MAZAS'] },
+        { pedido: ['SENSOR', 'SENSORES', 'BULBO', 'SONDA'], cabezasValidas: ['SENSOR', 'SENSORES', 'BULBO', 'SONDA', 'FLUJOMETRO'] },
+      ];
+      for (const comp of COMPONENTES_EXIGEN_CABEZA) {
+        if (sub.tokensRepuesto.some((t) => comp.pedido.includes(t))) {
+          if (!comp.cabezasValidas.includes(cabezaProducto)) return false;
         }
       }
 
@@ -3953,11 +4866,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
       PARABRISA: ['PARABRISA', 'PARABRISAS'],
       PORTALON: ['PORTALON', 'MALETERO'],
       MALETERO: ['MALETERO', 'PORTALON'],
-      MENSULA: ['MENSULA', 'SOPORTE'],
-      MARCO: ['MARCO', 'MOLDURA', 'BISEL', 'EMBELLECEDOR'],
-      BISEL: ['BISEL', 'MOLDURA', 'MARCO', 'EMBELLECEDOR'],
-      MOLDURA: ['MOLDURA', 'MARCO', 'BISEL', 'EMBELLECEDOR'],
-      EMBELLECEDOR: ['EMBELLECEDOR', 'MOLDURA', 'MARCO', 'BISEL'],
       MANGUETA: ['MANGUETA', 'PORTAMAZA', 'MUNON'],
       PORTAMAZA: ['PORTAMAZA', 'MANGUETA', 'MUNON'],
       MUNON: ['MUNON', 'MANGUETA', 'PORTAMAZA'],
@@ -3968,12 +4876,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
     const obtenerVariantesTokenPieza = (tok = '') => {
       const upperTok = String(tok || '').toUpperCase().trim();
-      const sing =
-        upperTok.endsWith('ES') && upperTok.length > 4
-          ? upperTok.slice(0, -2)
-          : upperTok.endsWith('S') && upperTok.length > 3
-          ? upperTok.slice(0, -1)
-          : upperTok;
+      const sing = normalizarTokenPiezaSingular(upperTok);
       return Array.from(
         new Set([
           upperTok,
@@ -3984,7 +4887,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       ).filter(Boolean);
     };
 
-    const candidatosSub = itemsInventario
+    const evaluadosSub = itemsInventario
       .map((item) => {
         let scoreRepuesto = 0;
         let scoreVehiculo = 0;
@@ -4191,6 +5094,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
               /\bEXPANSION\b/,
             ],
           },
+          {
+            cabeza: /\bMOLDURAS?\b/,
+            subtipos: [
+              /\bRUEDAS?\b/,
+              /\bPUERTAS?\b/,
+              /\bPARACHOQUES?\b/,
+              /\bNEBLINEROS?\b/,
+              /\bMASCARAS?\b/,
+              /\bPORTALON(?:ES)?\b/,
+              /\bREJILLAS?\b/,
+            ],
+          },
         ];
 
         for (const reglaSub of SUBSISTEMAS_EXCLUSIVOS) {
@@ -4312,19 +5227,31 @@ export async function ejecutarCascadaAgenteOmnicanal({
                 .map((s) => s.trim())
                 .filter(Boolean);
 
+        // Respaldo acotado por título: solo evaluar la sección del vehículo que viene DESPUÉS de " PARA "
+        // (nunca antes, donde está el nombre de la pieza), y únicamente cuando marcasItem o modelosItem están vacíos.
+        const partesParaItem = nombreItemNorm.split(/\s+PARA\s+/);
+        const textoVehiculoPostPara =
+          partesParaItem.length > 1 ? partesParaItem.slice(1).join(' ').trim() : '';
+
         const matchExactoBasePre =
           modeloBaseToken &&
-          (modelosItem.includes(modeloBaseToken) ||
-            new RegExp(`\\b${modeloBaseToken}\\b`).test(nombreItemNorm));
+          (modelosItem.some(
+            (m) => m === modeloBaseToken || new RegExp(`\\b${modeloBaseToken}\\b`).test(m)
+          ) ||
+            (modelosItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              new RegExp(`\\b${modeloBaseToken}\\b`).test(textoVehiculoPostPara)));
 
         if (vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA') {
           if (
             marcasItem.includes(vehiculo.marca) ||
-            textoItem.includes(vehiculo.marca) ||
-            matchExactoBasePre
+            (marcasItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              (new RegExp(`\\b${vehiculo.marca}\\b`).test(textoVehiculoPostPara) ||
+                matchExactoBasePre))
           ) {
             scoreVehiculo += 4;
-          } else if (marcasItem.length > 0) {
+          } else if (marcasItem.length > 0 && !marcasItem.includes('MULTIMARCA')) {
             scoreVehiculo -= 10;
           }
         }
@@ -4334,24 +5261,32 @@ export async function ejecutarCascadaAgenteOmnicanal({
           const matchSubToken =
             modeloSubToken &&
             (modelosItem.some((m) => new RegExp(`\\b${modeloSubToken}\\b`).test(m)) ||
-              new RegExp(`\\b${modeloSubToken}\\b`).test(nombreItemNorm));
+              (modelosItem.length === 0 &&
+                Boolean(textoVehiculoPostPara) &&
+                new RegExp(`\\b${modeloSubToken}\\b`).test(textoVehiculoPostPara)));
           const matchFamilia =
             tokensModeloAceptados.some(
               (tokMod) =>
-                modelosItem.includes(tokMod) ||
-                new RegExp(`\\b${tokMod}\\b`).test(nombreItemNorm)
+                modelosItem.some((m) => m === tokMod || new RegExp(`\\b${tokMod}\\b`).test(m)) ||
+                (modelosItem.length === 0 &&
+                  Boolean(textoVehiculoPostPara) &&
+                  new RegExp(`\\b${tokMod}\\b`).test(textoVehiculoPostPara))
             ) ||
             modelosItem.some((m) => m.includes(vehiculo.modelo) || vehiculo.modelo.includes(m)) ||
-            textoItem.includes(vehiculo.modelo);
+            (modelosItem.length === 0 &&
+              Boolean(textoVehiculoPostPara) &&
+              textoVehiculoPostPara.includes(vehiculo.modelo));
 
           if (matchExactoBase && (!modeloSubToken || matchSubToken)) {
             scoreVehiculo += modeloSubToken ? 14 : 8;
           } else if (matchExactoBase && modeloSubToken && !matchSubToken) {
-            // Penalizar solo cuando el título del producto especifica explícitamente otro submodelo de la misma familia
-            // (ej. cliente pide "JOYEAR XL" y el ítem dice "JOYEAR X3, SX6" sin XL). Si el producto es para el modelo base general
-            // (ej. "para JMC TOURING" y Boostr devolvió "TOURING MINIBUS"), es compatible y suma puntaje.
+            // Penalizar solo cuando modelosCompatibles (o el sufijo post-"PARA" si modelosItem está vacío) especifica otro submodelo
             const regexOtroSubmodelo = new RegExp(`\\b${modeloBaseToken}\\s+(?:X\\d|XL|S\\d+|PRO|MAX|PLUS|\\d)\\b`);
-            if (regexOtroSubmodelo.test(nombreItemNorm)) {
+            const especificaOtroSub =
+              modelosItem.length > 0
+                ? modelosItem.some((m) => regexOtroSubmodelo.test(m))
+                : Boolean(textoVehiculoPostPara) && regexOtroSubmodelo.test(textoVehiculoPostPara);
+            if (especificaOtroSub) {
               scoreVehiculo -= 6;
             } else {
               scoreVehiculo += 8;
@@ -4359,8 +5294,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
           } else if (matchFamilia) {
             scoreVehiculo += 5;
           } else if (!marcasItem.includes('MULTIMARCA')) {
-            // Si el cliente especificó modelo (ej. JAC A137) y el producto NO coincide con ese modelo ni su familia (ej. es de JAC S2),
-            // penalizar fuertemente incluso cuando modelosCompatibles viene vacío y el modelo solo está en el título.
             scoreVehiculo -= 12;
           }
         }
@@ -4381,35 +5314,92 @@ export async function ejecutarCascadaAgenteOmnicanal({
           }
         }
 
+        const stockSinSerena =
+          item.nodoAilooId === 'soluparts' &&
+          (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+            ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
+            : Number(item.stock || 0);
+
         return {
           item,
+          stockSinSerena,
           scoreRepuesto,
           scoreVehiculo,
           scoreTotal: scoreRepuesto + scoreVehiculo,
         };
-      })
-      .filter((c) => {
-        const stockSinSerena =
-          c.item.nodoAilooId === 'soluparts' &&
-          (c.item.stockSantiago !== undefined || c.item.stockRancagua !== undefined)
-            ? Math.max(0, Number(c.item.stockSantiago || 0) + Number(c.item.stockRancagua || 0))
-            : Number(c.item.stock || 0);
-        return (
+      });
+
+    const conteoFilasTrasFiltroVehiculoSub = evaluadosSub.filter(
+      (c) => c.stockSinSerena > 0 && c.scoreVehiculo >= 0
+    ).length;
+    const filtradosSub = evaluadosSub
+      .filter(
+        (c) =>
           c.scoreRepuesto >= 4 &&
           c.scoreVehiculo >= 0 &&
           c.scoreTotal >= 8 &&
-          stockSinSerena > 0
-        );
-      })
+          c.stockSinSerena > 0
+      )
+      .sort((a, b) => b.scoreTotal - a.scoreTotal);
+    const conteoFilasTrasFiltroPalabrasSub = filtradosSub.length;
+    const top10ScoringSub = [...evaluadosSub]
+      .filter((c) => c.stockSinSerena > 0 && c.scoreRepuesto > 0)
       .sort((a, b) => b.scoreTotal - a.scoreTotal)
-      .slice(
-        0,
-        esSoloMarcaSinModelo
-          ? 5
-          : pideParODos || (!pideIzquierdo && !pideDerecho && sub.tokensRepuesto.includes('TAPABARRO'))
-          ? 2
-          : 1
+      .slice(0, 10)
+      .map((c) => ({
+        skuPublicoFrp: c.item.skuPublicoFrp || c.item.codigo || '',
+        codigo: c.item.codigo || '',
+        nombre: c.item.nombre || '',
+        scoreRepuesto: c.scoreRepuesto,
+        scoreVehiculo: c.scoreVehiculo,
+        scoreTotal: c.scoreTotal,
+      }));
+
+    const tieneDiferenciaVarianteEnEmpate = (listaEmpatados = []) => {
+      if (listaEmpatados.length < 2) return false;
+      const patronVariante =
+        /\b(SIMPLE|COMPLETA|COMPLETO|OLD|NEW|[123]\.\d(?:T|L)?|\d{2,4}\s*(?:MM|CM|DIENTES|PINES|ESTRIAS|PERNOS)|CON\s+ABS|SIN\s+ABS|MECANIC[OA]|HIDRAULIC[OA]|ELECTRIC[OA]|MANUAL)\b/gi;
+      const firmas = new Set(
+        listaEmpatados.map((c) => {
+          const nom = String(c.item.nombre || '').toUpperCase();
+          const matches = Array.from(
+            new Set((nom.match(patronVariante) || []).map((m) => m.replace(/\s+/g, ' ').trim()))
+          ).sort();
+          return matches.join('|') || nom;
+        })
       );
+      return firmas.size > 1;
+    };
+
+    const maxScoreSub = filtradosSub.length > 0 ? filtradosSub[0].scoreTotal : 0;
+    const empatadosTopSub =
+      filtradosSub.length > 1
+        ? filtradosSub.filter((c) => c.scoreTotal === maxScoreSub)
+        : [];
+    const hayEmpateVariantesSub =
+      !esSoloMarcaSinModelo &&
+      !esConsultaGuardafangoOTapabarro &&
+      !pideParODos &&
+      tieneDiferenciaVarianteEnEmpate(empatadosTopSub);
+    if (hayEmpateVariantesSub) {
+      hayVariantesEmpatadasGlobal = true;
+    }
+
+    const candidatosSub = hayEmpateVariantesSub
+      ? empatadosTopSub.slice(0, 3)
+      : filtradosSub.slice(
+          0,
+          esSoloMarcaSinModelo
+            ? 5
+            : esConsultaGuardafangoOTapabarro
+            ? 4
+            : pideParODos
+            ? 2
+            : 1
+        );
+
+    let trazaSeleccionGeminiSub = null;
+    let trazaCerebroLunaSub = null;
 
     // ─── MOTOR HÍBRIDO LUNA-FIRST + MULTI-PROVEEDOR (ALTERNATIVA 1) ──────────
     // Consultamos en vivo al cerebro de Luna (`soluparts-chat` sobre BigQuery `v_agente_catalogo` con `sesionId` persistente)
@@ -4421,8 +5411,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       (candidatosSub.length === 0 ||
         esSoloMarcaSinModelo ||
         sub.esFraseCorrectiva ||
-        (Array.isArray(sub.palabrasExcluidas) && sub.palabrasExcluidas.length > 0) ||
-        piezasClaveEnSub.length >= 2);
+        (Array.isArray(sub.palabrasExcluidas) && sub.palabrasExcluidas.length > 0));
 
     if (requiereCerebroLuna) {
       // 1) Selector Semántico Nativo de Repuestín sobre `v_agente_catalogo_frp` (funciona para las 74 marcas de WordPress y cualquier proveedor nuevo):
@@ -4438,8 +5427,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
             })
           : [];
 
+      const modoSelectorGemini = obtenerModoGeminiComponente('GEMINI_SELECTOR_MODO');
       const [seleccionNativaFrp, consultaCopiloto] = await Promise.all([
-        piezasVehiculoIndice.length > 0
+        modoSelectorGemini !== 'off' && piezasVehiculoIndice.length > 0
           ? seleccionarPiezaConGeminiSobreCatalogoVehiculo({
               textoCliente: textoBrutoBase || sub.fragmentoOriginal || sub.resumenRepuesto || textoBusquedaEfectivo,
               vehiculo,
@@ -4453,9 +5443,25 @@ export async function ejecutarCascadaAgenteOmnicanal({
           itemsInventario,
         }),
       ]);
+      if (seleccionNativaFrp) {
+        geminiDisponibleTurno = true;
+      }
+      trazaSeleccionGeminiSub = seleccionNativaFrp || null;
+      trazaCerebroLunaSub = consultaCopiloto
+        ? {
+            skusDetectados: consultaCopiloto.skusDetectados || [],
+            itemsEncontradosSkus: (consultaCopiloto.itemsEncontrados || []).map(
+              (it) => it.skuPublicoFrp || it.codigo
+            ),
+            respuestaTexto: consultaCopiloto.respuestaTexto || null,
+          }
+        : null;
 
       const itemsNativosSeleccionados =
-        seleccionNativaFrp && Array.isArray(seleccionNativaFrp.skusSeleccionados) && seleccionNativaFrp.skusSeleccionados.length > 0
+        modoSelectorGemini === 'on' &&
+        seleccionNativaFrp &&
+        Array.isArray(seleccionNativaFrp.skusSeleccionados) &&
+        seleccionNativaFrp.skusSeleccionados.length > 0
           ? seleccionNativaFrp.skusSeleccionados
               .map((skuSel) =>
                 itemsInventario.find(
@@ -4472,7 +5478,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ),
       ];
 
-      if (itemsCombinadosIa.length > 0) {
+      if (itemsCombinadosIa.length > 0 && piezasClaveEnSub.length > 0 && sub.tokensRepuesto.length > 0) {
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
         const nuevosDesdeLuna = itemsCombinadosIa
           .filter((item) => {
@@ -4482,12 +5488,25 @@ export async function ejecutarCascadaAgenteOmnicanal({
               .replace(/[\u0300-\u036f]/g, '');
             const nomPiezaSinVeh = nomNorm.split(/\s+PARA\s+/)[0].trim();
             if (!cumpleReglasEstrictasAgente2(nomPiezaSinVeh, item.skuPublicoFrp)) return false;
-            if (piezasClaveEnSub.length > 0) {
-              return piezasClaveEnSub.some((pieza) =>
-                obtenerVariantesTokenPieza(pieza).some((variante) => nomPiezaSinVeh.includes(variante))
-              );
-            }
-            return true;
+            // Exigir que el nombre de la pieza (antes de "PARA") contenga TODOS los tokens clave de pieza pedidos
+            // y los tokens del repuesto pedido (con sus variantes/sinónimos), bloqueando cualquier override parcial (ej. EJE LEVA ADMISION por CUERPO ACELERACION).
+            const cumplePiezasClave = piezasClaveEnSub.every((pieza) =>
+              obtenerVariantesTokenPieza(pieza).some((variante) =>
+                new RegExp(`\\b${variante}S?\\b`).test(nomPiezaSinVeh)
+              )
+            );
+            if (!cumplePiezasClave) return false;
+            const tokensSustantivosSub = sub.tokensRepuesto.filter(
+              (t) =>
+                !/^(DELANTER[OA]S?|TRASER[OA]S?|IZQUIERD[OA]S?|DERECH[OA]S?|LH|RH|PILOTO|COPILOTO|CONDUCTOR|ACOMPANANTE|LADO|SUPERIOR|INFERIOR|COMPLETO|COMPLETA|KIT|SET|JUEGO|PAR)$/.test(
+                  t
+                )
+            );
+            return tokensSustantivosSub.every((tok) =>
+              obtenerVariantesTokenPieza(tok).some((variante) =>
+                new RegExp(`\\b${variante}S?\\b`).test(nomPiezaSinVeh)
+              )
+            );
           })
           .slice(0, limiteOpciones)
           .map((item) => ({
@@ -4574,6 +5593,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
             (item.nodoAilooId === 'soluparts'
               ? 'Soluparts (Ailoo Enterprise)'
               : 'Bodega Local FácilRepuestos'),
+          proveedorNombreCliente: 'Bodega FácilRepuestos',
           stock:
             item.nodoAilooId === 'soluparts' &&
             (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
@@ -4606,9 +5626,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
         });
       }
 
-      // Si el cliente pidió explícitamente ambos lados ("izquierdo y derecho") y solo encontramos stock de uno de los dos lados,
-      // registrar el lado faltante en `subConsultasSinStock` para avisarle de inmediato del stock parcial y ofrecer buscar el otro lado.
-      if (pideAmbosLados) {
+      // Si el cliente pidió ambos lados ("izquierdo y derecho", guardafangos/tapabarros sin lado o plural "delanteros")
+      // y solo encontramos stock de uno de los dos lados, registrar el lado faltante en `subConsultasSinStock`
+      // para avisarle explícitamente que ese lado no tiene stock y ofrecer buscarlo con proveedores.
+      if (pideAmbosLados || esConsultaGuardafangoOTapabarro || pideParODos) {
         const hayIzqEncontrado = candidatosSub.some((c) =>
           /\b(IZQUIERDO|IZQUIERDA|LH)\b/i.test(String(c.item.nombre || ''))
         );
@@ -4622,19 +5643,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
           subConsultasSinStock.push({
             ...sub,
             tokensRepuesto: [...baseTokensSinLado, 'DERECHO'],
-            resumenRepuesto: `${baseTokensSinLado.join(' ')} DERECHO (RH)`.trim(),
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} LADO DERECHO (RH)`.trim(),
           });
         } else if (hayDerEncontrado && !hayIzqEncontrado) {
           subConsultasSinStock.push({
             ...sub,
             tokensRepuesto: [...baseTokensSinLado, 'IZQUIERDO'],
-            resumenRepuesto: `${baseTokensSinLado.join(' ')} IZQUIERDO (LH)`.trim(),
+            resumenRepuesto: `${baseTokensSinLado.join(' ')} LADO IZQUIERDO (LH)`.trim(),
           });
         }
       }
     } else if (reglasSub.length === 0) {
       subConsultasSinStock.push(sub);
     }
+
+    trazaBusquedaPorSub.push({
+      resumenRepuesto: sub.resumenRepuesto,
+      tokensRepuesto: sub.tokensRepuesto,
+      conteoFilasTrasFiltroVehiculo: conteoFilasTrasFiltroVehiculoSub,
+      conteoFilasTrasFiltroPalabras: conteoFilasTrasFiltroPalabrasSub,
+      top10Scoring: top10ScoringSub,
+      salidaSeleccionGemini: trazaSeleccionGeminiSub,
+      salidaCerebroLuna: trazaCerebroLunaSub,
+    });
   }
 
   const principalSub = subConsultas[0];
@@ -4700,31 +5731,49 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion.comunaCliente = perfilCliente.comunaCliente;
   }
 
-  // Agente 6: Evaluar si el cliente está sumando un repuesto adicional sobre un carrito previo
+  const esVehiculoIncompletoSinModelo = Boolean(
+    !vehiculo || (!vehiculo.modelo && !vehiculo.patente)
+  );
+  const esOpcionesPorModeloSinModeloEspecifico = Boolean(
+    vehiculo?.marca &&
+      vehiculo.marca !== 'MULTIMARCA' &&
+      !vehiculo?.modelo &&
+      !vehiculo?.patente &&
+      candidatosEncontradosGlobal.length >= 1 &&
+      subConsultas.length === 1
+  );
+  const esVariantesEmpatadasSinElegir = Boolean(
+    hayVariantesEmpatadasGlobal &&
+      candidatosEncontradosGlobal.length > 1 &&
+      !esOpcionesPorModeloSinModeloEspecifico
+  );
+
+  // Agente 6: Evaluar si el cliente está sumando un repuesto adicional sobre un carrito previo.
+  // Si hay variantes empatadas de la misma pieza (Fase 0.1), NO entran al carrito hasta que el cliente elija una.
   const fusionAgente6 = fusionarPedidoAdicionalEnCarrito({
     textoCliente: textoBruto,
     carritoPrevio: carritoActual,
     nuevosCandidatos: candidatosEncontradosGlobal,
   });
-  if (candidatosEncontradosGlobal.length > 0 && !clasificacion.forzarEscalamientoSobreCotizado) {
+  if (
+    candidatosEncontradosGlobal.length > 0 &&
+    !clasificacion.forzarEscalamientoSobreCotizado &&
+    !esOpcionesPorModeloSinModeloEspecifico &&
+    !esVariantesEmpatadasSinElegir
+  ) {
     carritoActual = fusionAgente6.carritoConsolidado;
   }
 
+  const totalCarritoConIva = carritoActual.reduce(
+    (acc, it) => acc + Number(it.precioVentaConIva || 0) * Number(it.cantidad || 1),
+    0
+  );
   const linksCarroCotizacion = construirLinksCarroWooCommerce(carritoActual);
 
   const notaRespuestasPrevias =
     respuestasVivas.length > 0
       ? `🔔 **Actualización en vivo de tu consulta anterior:** Confirmamos **${respuestasVivas[0].repuesto}** (\`${respuestasVivas[0].skuPublicoFrp}\`) a **$${respuestasVivas[0].precioVentaConIva.toLocaleString('es-CL')} IVA inc.**\n\n`
       : '';
-
-  const esOpcionesPorModeloSinModeloEspecifico = Boolean(
-    vehiculo?.marca &&
-      vehiculo.marca !== 'MULTIMARCA' &&
-      !vehiculo?.modelo &&
-      !vehiculo?.patente &&
-      candidatosEncontradosGlobal.length > 1 &&
-      subConsultas.length === 1
-  );
 
   // ─── RAMA A: COTIZACIÓN DIRECTA (ORQUESTADA CON AGENTES 2, 3 Y 6) ──────────
   if (accionTomada === 'cotizacion_directa') {
@@ -4738,13 +5787,17 @@ export async function ejecutarCascadaAgenteOmnicanal({
         etiquetaVehiculo,
         candidatosNuevos: candidatosEncontradosGlobal,
         carritoConsolidado: carritoActual,
-        esPedidoAdicional: fusionAgente6.esPedidoAdicional && !esOpcionesPorModeloSinModeloEspecifico,
+        esPedidoAdicional:
+          fusionAgente6.esPedidoAdicional &&
+          !esOpcionesPorModeloSinModeloEspecifico &&
+          !esVariantesEmpatadasSinElegir,
         urlCarroUnificado: linksCarroCotizacion?.urlCarroUnificado || null,
         notaRespuestasPrevias,
         notaAprendida,
         comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
         esOpcionesPorModeloSinModeloEspecifico,
         marcaVehiculo: vehiculo?.marca || '',
+        motorVehiculo: vehiculo?.motor || '',
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -5177,17 +6230,23 @@ export async function ejecutarCascadaAgenteOmnicanal({
   return {
     vehiculoDetectado: vehiculo,
     carritoCotizado: carritoActual,
+    totalCarritoConIva,
+    variantesPendientesEleccion: esVariantesEmpatadasSinElegir
+      ? candidatosEncontradosGlobal
+      : null,
+    variantesPendientesConservar1TurnoConsumido: false,
     comunaCliente: sesion.comunaCliente || null,
     modalidadEntrega: sesion.modalidadEntrega || null,
     pedidoActivo: sesion.pedidoActivo || null,
     flujoCompra: estadoFlujoCompra,
-    repuestoPendienteContexto: esOpcionesPorModeloSinModeloEspecifico
-      ? {
-          tokensRepuesto: principalSub.tokensRepuesto,
-          resumenRepuesto: principalSub.resumenRepuesto,
-          textoOriginal: textoBusquedaEfectivo,
-        }
-      : null,
+    repuestoPendienteContexto:
+      esOpcionesPorModeloSinModeloEspecifico || esVehiculoIncompletoSinModelo
+        ? {
+            tokensRepuesto: principalSub.tokensRepuesto,
+            resumenRepuesto: principalSub.resumenRepuesto,
+            textoOriginal: textoBusquedaEfectivo,
+          }
+        : null,
     confirmacionMesaWspPendiente: confirmacionMesaWspPendienteNueva,
     escalamientosAbiertos,
     solicitudesWspAbiertas,
@@ -5196,9 +6255,18 @@ export async function ejecutarCascadaAgenteOmnicanal({
       accionTomada,
       intencionConversacional: 'BUSQUEDA_CATALOGO',
       vehiculoDetectado: vehiculo,
+      nluGemini: nluGeminiCrudo,
+      geminiDisponible: geminiDisponibleTurno,
       subConsultasDetectadas: subConsultas.map((s) => s.resumenRepuesto),
+      conteoFilasTrasFiltroVehiculo: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroVehiculo ?? 0,
+      conteoFilasTrasFiltroPalabras: trazaBusquedaPorSub[0]?.conteoFilasTrasFiltroPalabras ?? 0,
+      top10Scoring: trazaBusquedaPorSub[0]?.top10Scoring || [],
+      salidaSeleccionGemini: trazaBusquedaPorSub[0]?.salidaSeleccionGemini || null,
+      salidaCerebroLuna: trazaBusquedaPorSub[0]?.salidaCerebroLuna || null,
+      trazaBusquedaPorSub,
       reglasConocimientoAplicadas: reglasAplicadasGlobal,
       candidatosInventario: candidatosEncontradosGlobal,
+      totalCarritoConIva,
       carroWooCommerce: linksCarroCotizacion,
       escalamientoCreado,
       solicitudWspCreada,
@@ -5687,6 +6755,14 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
         resultadoCascada.confirmacionMesaWspPendiente !== undefined
           ? resultadoCascada.confirmacionMesaWspPendiente
           : sesion.confirmacionMesaWspPendiente ?? null,
+      variantesPendientesEleccion:
+        resultadoCascada.variantesPendientesEleccion !== undefined
+          ? resultadoCascada.variantesPendientesEleccion
+          : sesion.variantesPendientesEleccion ?? null,
+      variantesPendientesConservar1TurnoConsumido:
+        resultadoCascada.variantesPendientesConservar1TurnoConsumido !== undefined
+          ? resultadoCascada.variantesPendientesConservar1TurnoConsumido
+          : Boolean(sesion.variantesPendientesConservar1TurnoConsumido),
       escalamientosAbiertos: resultadoCascada.escalamientosAbiertos ?? sesion.escalamientosAbiertos ?? [],
       solicitudesWspAbiertas: resultadoCascada.solicitudesWspAbiertas ?? sesion.solicitudesWspAbiertas ?? [],
       mensajes: mensajesActualizados,
@@ -7169,7 +8245,7 @@ export async function manejarWebhookPostMeta(req, res) {
     const carritoEfectivoGuardar =
       resultadoCascada.reiniciarVehiculo
         ? []
-        : Array.isArray(resultadoCascada.carritoCotizado) && resultadoCascada.carritoCotizado.length > 0
+        : Array.isArray(resultadoCascada.carritoCotizado)
         ? resultadoCascada.carritoCotizado
         : Array.isArray(dataPostCascada.carritoCotizado) && dataPostCascada.carritoCotizado.length > 0
         ? dataPostCascada.carritoCotizado
@@ -7201,6 +8277,10 @@ export async function manejarWebhookPostMeta(req, res) {
         resultadoCascada.confirmacionMesaWspPendiente !== undefined
           ? resultadoCascada.confirmacionMesaWspPendiente
           : sesionFresca.confirmacionMesaWspPendiente ?? null,
+      variantesPendientesEleccion:
+        resultadoCascada.variantesPendientesEleccion !== undefined
+          ? resultadoCascada.variantesPendientesEleccion
+          : sesionFresca.variantesPendientesEleccion ?? null,
       escalamientosAbiertos:
         resultadoCascada.escalamientosAbiertos ?? sesionFresca.escalamientosAbiertos ?? [],
       solicitudesWspAbiertas:

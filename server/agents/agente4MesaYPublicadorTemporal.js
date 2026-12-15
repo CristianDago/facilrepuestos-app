@@ -996,8 +996,29 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (sin bloq
           resp = intento;
           break;
         }
-      } catch {
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_AGENTE4_MULTIMODAL',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: intento.status,
+          })
+        );
+      } catch (errInt) {
         clearTimeout(timeoutId);
+        console.warn(
+          JSON.stringify({
+            evento: 'gemini_vertex_error',
+            componente: 'GEMINI_AGENTE4_MULTIMODAL',
+            proyecto: GCP_PROJECT,
+            region: 'global',
+            modelo: modId,
+            codigoHttp: 'EXCEPTION',
+            error: errInt?.name || 'Error',
+          })
+        );
       }
     }
 
@@ -1233,13 +1254,45 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
                       const matchJsonObj = jsonLimpio.match(/\{[\s\S]*\}/);
                       parsed = JSON.parse(matchJsonObj ? matchJsonObj[0] : jsonLimpio);
                       break;
-                    } catch {
-                      // si falló el parseo JSON de este modelo, probar el siguiente o caer a Vision API
+                    } catch (errParse) {
+                      console.warn(
+                        JSON.stringify({
+                          evento: 'gemini_vertex_error',
+                          componente: 'GEMINI_AGENTE1_MULTIMEDIA',
+                          proyecto: proj,
+                          region: loc,
+                          modelo: modId,
+                          codigoHttp: 'JSON_PARSE_ERROR',
+                          error: errParse?.name || 'SyntaxError',
+                        })
+                      );
                     }
                   }
+                } else {
+                  console.warn(
+                    JSON.stringify({
+                      evento: 'gemini_vertex_error',
+                      componente: 'GEMINI_AGENTE1_MULTIMEDIA',
+                      proyecto: proj,
+                      region: loc,
+                      modelo: modId,
+                      codigoHttp: intento.status,
+                    })
+                  );
                 }
-              } catch {
+              } catch (errFetch) {
                 clearTimeout(timeoutId);
+                console.warn(
+                  JSON.stringify({
+                    evento: 'gemini_vertex_error',
+                    componente: 'GEMINI_AGENTE1_MULTIMEDIA',
+                    proyecto: proj,
+                    region: loc,
+                    modelo: modId,
+                    codigoHttp: 'EXCEPTION',
+                    error: errFetch?.name || 'Error',
+                  })
+                );
               }
             }
           }

@@ -317,10 +317,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     )
   ) {
     return (
-      `El valor publicado de **$${precioIva} IVA inc.** para el **${nombreCorto}** (\`${item.skuPublicoFrp}\`) ya tiene aplicado nuestro **precio directo de tienda online** (con IVA incluido y 3 meses de garantía).\n` +
-      (carritoCotizado.length > 1
-        ? `💡 Si llevas ambos repuestos en el mismo pedido, ahorras pagando **un solo despacho consolidado**.\n`
-        : '') +
+      `Los precios publicados ya son los finales.\n` +
       `👉 Puedes comprarlo directo aquí: ${item.urlProductoWoo}`
     );
   }
@@ -475,6 +472,9 @@ export function construirRespuestaAgente1Recepcion({
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
+    if (/\b(descuento|descuentos|rebaja|rebajas|ultimo\s+precio|precio\s+final)\b/.test(limpioMsg)) {
+      return 'Los precios publicados ya son los finales.';
+    }
     const pideCatalogoGeneralAuto =
       /\b(mandame\s+repuestos|enviame\s+repuestos|que\s+repuestos\s+tienen|que\s+tienen\s+para|repuestos\s+para\s+es[eo]\s+auto|que\s+piezas\s+tienen|catalogo)\b/.test(
         limpioMsg
@@ -489,6 +489,9 @@ export function construirRespuestaAgente1Recepcion({
     }
     if (vehiculo?.marca && vehiculo.marca !== 'MULTIMARCA') {
       const autoTxt = `${vehiculo.marca} ${vehiculo.modelo || ''} ${vehiculo.anio || ''}`.replace(/\s+/g, ' ').trim();
+      if (repuestoDetectado?.resumenRepuesto) {
+        return `Tengo anotado que buscas **${repuestoDetectado.resumenRepuesto}** para tu **${autoTxt}**. ¿Me indicas el **modelo exacto y año** de tu vehículo (o la **patente**) para verificar compatibilidad?`;
+      }
       if (pideCatalogoGeneralAuto) {
         return (
           `Para tu **${autoTxt}** trabajamos repuestos de **carrocería** (parachoques, ópticos, máscaras, espejos, tapabarros), **frenos** (pastillas, discos), **suspensión** (amortiguadores, bandejas, cazoletas), **embrague, filtros y motor**.\n` +
@@ -496,6 +499,9 @@ export function construirRespuestaAgente1Recepcion({
         );
       }
       return `Tengo en pantalla tu **${autoTxt}**. Cuéntame qué repuesto específico necesitas cotizar (por ejemplo: pastillas de freno, parachoque, óptico, amortiguadores, embrague o motor) para revisarlo al tiro.`;
+    }
+    if (repuestoDetectado?.resumenRepuesto) {
+      return `¡Hola! 👋 Tengo anotado que buscas **${repuestoDetectado.resumenRepuesto}**. ¿Me das la **patente** de tu vehículo (o marca, modelo y año) para revisarlo al tiro?`;
     }
     return '¡Hola! 👋 Soy **Repuestín** de **facilrepuestos.cl**.\nCuéntame **qué repuesto buscas** y la **patente** de tu vehículo (o marca, modelo y año) para verlo al tiro.';
   }
@@ -507,6 +513,14 @@ export function construirRespuestaAgente1Recepcion({
         carritoCotizado,
         vehiculo,
       });
+    }
+    if (repuestoDetectado?.resumenRepuesto) {
+      const autoTxt = `${vehiculo.marca || ''} ${vehiculo.modelo || ''} ${
+        vehiculo.anio ? `(${vehiculo.anio})` : ''
+      }`
+        .replace(/\s+/g, ' ')
+        .trim();
+      return `¡Perfecto! 🚗 Registré tu **${autoTxt || 'vehículo'}** para buscar **${repuestoDetectado.resumenRepuesto}**. ¿Me indicas el **modelo exacto y año** de tu vehículo (o la **patente**) para verificar compatibilidad exacta?`;
     }
     const detallePadron = [
       vehiculo.patente ? `Patente **${vehiculo.patente}**` : '',

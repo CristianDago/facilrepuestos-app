@@ -63,6 +63,7 @@ export function sanitizarTextoParaProveedor(texto = '') {
 export function sanitizarMensajeHaciaClienteFinal(texto = '') {
   if (!texto) return '';
   return String(texto)
+    .replace(/[^.\n]*\b(?:soluparts\s+per[uú]|per[uú]|15\s*%\s*(?:de\s+)?descuento)\b[^.\n]*\.?/gi, '')
     .replace(/\b(soluparts_ailoo|global_ailoo|soluparts|solupart|global\s+repuestos)\b/gi, 'FácilRepuestos')
     .replace(/\b(gran\s+avenida(?:\s+parad\.?\s*\d+)?|san\s+bernardo|10\s+de\s+julio|diez\s+de\s+julio|lira\s+\d+)\b/gi, 'Enrique Olivares 224, La Florida, Santiago')
     .trim();

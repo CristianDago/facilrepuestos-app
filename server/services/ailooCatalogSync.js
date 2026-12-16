@@ -593,7 +593,15 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
 }
 
 export const SYNC_LOCK_TTL_MS =
-  Math.max(60, Number(process.env.AILOO_SYNC_LOCK_TTL_SECONDS || 300)) * 1000;
+  Math.max(60, Number(process.env.AILOO_SYNC_LOCK_TTL_SECONDS || 600)) * 1000;
+export const UMBRAL_MIN_PROPORCION_LEIDOS_SYNC = Math.min(
+  1,
+  Math.max(0.1, Number(process.env.UMBRAL_MIN_PROPORCION_LEIDOS_SYNC || 0.8))
+);
+export const MAX_AGOTADOS_POR_CORRIDA_SYNC = Math.max(
+  1,
+  Number(process.env.MAX_AGOTADOS_POR_CORRIDA_SYNC || 800)
+);
 export const UMBRAL_ORIGEN_DESACTUALIZADO_MIN = Number(
   process.env.UMBRAL_ORIGEN_DESACTUALIZADO_MIN || 45
 );
@@ -772,6 +780,85 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       }
     });
 
+    // Precalcular ids vistos con stock y candidatos a agotarse ANTES de tocar Firestore
+    const idsVistosConStock = new Set();
+    for (const rawItem of origen.items) {
+      const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (idAiloo) {
+        idsVistosConStock.add(`ailoo_${nodo.id}_${idAiloo}`);
+      }
+    }
+
+    const candidatosAgotados = [];
+    for (const [docId, docData] of existentesPorId.entries()) {
+      const esDeEsteNodo =
+        docData.nodoAilooId === nodo.id ||
+        docData.proveedorId === nodo.id ||
+        docId.startsWith(`ailoo_${nodo.id}_`);
+      if (!esDeEsteNodo) continue;
+      if (idsVistosConStock.has(docId)) continue;
+      if (Number(docData.stock || 0) > 0) {
+        candidatosAgotados.push([docId, docData]);
+      }
+    }
+
+    // Protección contra caída anómala o colisión de ingesta en origen:
+    // Si totalLeidos cae por debajo del 80% del ultimoResumenCatalogo.totalLeidos previo
+    // o los agotados nuevos superan MAX_AGOTADOS_POR_CORRIDA_SYNC, abortar SIN escribir en inventario
+    // y SIN actualizar ultimaSincronizacionCatalogo ni ultimaIngestaOrigenAiloo.
+    const prevTotalLeidos = Number(nodo.ultimoResumenCatalogo?.totalLeidos || 0);
+    const minLeidosRequeridos =
+      prevTotalLeidos > 0 ? Math.ceil(prevTotalLeidos * UMBRAL_MIN_PROPORCION_LEIDOS_SYNC) : 0;
+    const caidaPorTotalLeidos =
+      !forzar && prevTotalLeidos > 0 && origen.items.length < minLeidosRequeridos;
+    const caidaPorExcesoAgotados =
+      !forzar && prevTotalLeidos > 0 && candidatosAgotados.length > MAX_AGOTADOS_POR_CORRIDA_SYNC;
+
+    if (caidaPorTotalLeidos || caidaPorExcesoAgotados) {
+      const detalleCaida = caidaPorTotalLeidos
+        ? `Caída anómala de lectura: totalLeidos=${origen.items.length} < 80% de prevTotalLeidos=${prevTotalLeidos} (mínimo requerido=${minLeidosRequeridos})`
+        : `Caída anómala por exceso de agotados: agotadosNuevos=${candidatosAgotados.length} > umbral=${MAX_AGOTADOS_POR_CORRIDA_SYNC}`;
+      console.error(
+        JSON.stringify({
+          evento: 'sync_catalogo_fallo',
+          motivo: 'caida_anomala',
+          nodoId: nodo.id,
+          vistaOrigen: origen.vistaOrigen,
+          modoOrigen: origen.modoOrigen || 'desconocido',
+          totalLeidos: origen.items.length,
+          prevTotalLeidos,
+          minLeidosRequeridos,
+          agotadosNuevos: candidatosAgotados.length,
+          maxAgotadosPermitidos: MAX_AGOTADOS_POR_CORRIDA_SYNC,
+          error: detalleCaida,
+          timestamp: ahora,
+        })
+      );
+      await nodoRef.update({
+        ultimoError: detalleCaida,
+        ultimoIntentoFallido: ahora,
+      });
+      return {
+        nodoId: nodo.id,
+        nombreNodo: nodo.nombre,
+        prefijoSku: nodo.prefijoSku,
+        margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+        vistaOrigen: origen.vistaOrigen,
+        modoOrigen: origen.modoOrigen,
+        totalLeidos: origen.items.length,
+        prevTotalLeidos,
+        nuevos: 0,
+        actualizados: 0,
+        agotados: 0,
+        sinCambiosOmitidos: 0,
+        itemsConDelta: [],
+        abortadoPorCaidaAnomala: true,
+        motivo: 'caida_anomala',
+        errorSync: detalleCaida,
+        ultimoIntentoFallido: ahora,
+      };
+    }
+
     let nuevos = 0;
     let actualizados = 0;
     let sinCambiosOmitidos = 0;
@@ -866,67 +953,51 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
     }
 
     // 8. Marcar con stock = 0 cualquier ítem existente de este nodo Ailoo que haya dejado de venir con stock > 0 en la vista
-    const idsVistosConStock = new Set();
-    for (const rawItem of origen.items) {
-      const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
-      if (idAiloo) {
-        idsVistosConStock.add(`ailoo_${nodo.id}_${idAiloo}`);
-      }
-    }
-
     let agotados = 0;
     if (origen.items.length > 100) {
-      for (const [docId, docData] of existentesPorId.entries()) {
-        const esDeEsteNodo =
-          docData.nodoAilooId === nodo.id ||
-          docData.proveedorId === nodo.id ||
-          docId.startsWith(`ailoo_${nodo.id}_`);
-        if (!esDeEsteNodo) continue;
-        if (idsVistosConStock.has(docId)) continue;
-        if (Number(docData.stock || 0) > 0) {
-          const actualizadoSinStock = {
-            ...docData,
+      for (const [docId, docData] of candidatosAgotados) {
+        const actualizadoSinStock = {
+          ...docData,
+          stock: 0,
+          stockSantiago: 0,
+          stockRancagua: 0,
+          stockSerena: 0,
+          stockCentro: 0,
+          stockNorte: 0,
+          sucursalesConStock: 0,
+        };
+        const nuevoHash = calcularHashCatalogoItem(actualizadoSinStock);
+        const ref = db.collection('inventario').doc(docId);
+        batch.update(ref, {
+          stock: 0,
+          stockSantiago: 0,
+          stockRancagua: 0,
+          stockSerena: 0,
+          stockCentro: 0,
+          stockNorte: 0,
+          sucursalesConStock: 0,
+          deltaHash: nuevoHash,
+          needsWooSync: true,
+          wooSyncMotivo: 'agotado_en_ailoo',
+          updatedAt: ahora,
+          actualizadoEn: ahora,
+          ultimaIngestaAiloo: ahora,
+        });
+        opsInBatch++;
+        actualizados++;
+        agotados++;
+        if (itemsConDelta.length < 200) {
+          itemsConDelta.push({
+            id: docId,
+            skuPublicoFrp: docData.skuPublicoFrp || docData.codigo || docId,
+            nombre: docData.nombre || 'REPUESTO AILOO',
+            accion: 'agotado_stock_0',
             stock: 0,
-            stockSantiago: 0,
-            stockRancagua: 0,
-            stockSerena: 0,
-            stockCentro: 0,
-            stockNorte: 0,
-            sucursalesConStock: 0,
-          };
-          const nuevoHash = calcularHashCatalogoItem(actualizadoSinStock);
-          const ref = db.collection('inventario').doc(docId);
-          batch.update(ref, {
-            stock: 0,
-            stockSantiago: 0,
-            stockRancagua: 0,
-            stockSerena: 0,
-            stockCentro: 0,
-            stockNorte: 0,
-            sucursalesConStock: 0,
-            deltaHash: nuevoHash,
-            needsWooSync: true,
-            wooSyncMotivo: 'agotado_en_ailoo',
-            updatedAt: ahora,
-            actualizadoEn: ahora,
-            ultimaIngestaAiloo: ahora,
+            precioVenta: Number(docData.precioVenta || 0),
           });
-          opsInBatch++;
-          actualizados++;
-          agotados++;
-          if (itemsConDelta.length < 200) {
-            itemsConDelta.push({
-              id: docId,
-              skuPublicoFrp: docData.skuPublicoFrp || docData.codigo || docId,
-              nombre: docData.nombre || 'REPUESTO AILOO',
-              accion: 'agotado_stock_0',
-              stock: 0,
-              precioVenta: Number(docData.precioVenta || 0),
-            });
-          }
-          if (opsInBatch >= BATCH_LIMIT) {
-            await flushBatch();
-          }
+        }
+        if (opsInBatch >= BATCH_LIMIT) {
+          await flushBatch();
         }
       }
     }

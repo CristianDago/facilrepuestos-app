@@ -201,8 +201,38 @@ function indexarVocabularioYModelosDesdeCatalogo(itemsInventario = []) {
   return palabrasPiezas;
 }
 
-async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
+async function obtenerCatalogoEInteligenciaCacheada({
+  forzar = false,
+  refrescarSoloNodo = false,
+} = {}) {
   const ahora = Date.now();
+  if (
+    refrescarSoloNodo &&
+    !forzar &&
+    cacheCatalogoAgente.itemsInventario &&
+    cacheCatalogoAgente.todasReglas
+  ) {
+    const nodoSolSnap = await db
+      .collection(COLECCION_NODOS_AILOO)
+      .doc('soluparts')
+      .get()
+      .catch(() => null);
+    const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
+    const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
+    const ultimaIngestaOrigenAiloo =
+      nodoSolData.ultimaIngestaOrigenAiloo ||
+      nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
+      null;
+    cacheCatalogoAgente.ultimaSincronizacionCatalogo = ultimaSincronizacionCatalogo;
+    cacheCatalogoAgente.ultimaIngestaOrigenAiloo = ultimaIngestaOrigenAiloo;
+    return {
+      itemsInventario: cacheCatalogoAgente.itemsInventario,
+      todasReglas: cacheCatalogoAgente.todasReglas,
+      indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
+      ultimaSincronizacionCatalogo,
+      ultimaIngestaOrigenAiloo,
+    };
+  }
   if (
     !forzar &&
     cacheCatalogoAgente.itemsInventario &&
@@ -3995,6 +4025,21 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion?.ultimaIngestaOrigenAilooOverride !== undefined
       ? sesion.ultimaIngestaOrigenAilooOverride
       : undefined;
+  const {
+    todasReglas,
+    itemsInventario,
+    indiceFitmentFrp,
+    ultimaSincronizacionCatalogo: ultimaSyncCache,
+    ultimaIngestaOrigenAiloo: ultimaOrigenCache,
+  } = await obtenerCatalogoEInteligenciaCacheada({
+    refrescarSoloNodo: Boolean(sesion?.forzarRecargaCacheNodo),
+  });
+  const ultimaSincronizacionCatalogo =
+    ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
+  const ultimaIngestaOrigenAiloo =
+    ultimaIngestaOrigenEfectiva !== undefined
+      ? ultimaIngestaOrigenEfectiva
+      : ultimaOrigenCache ?? null;
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 (REGLAS + GEMINI 2.5 FLASH) ───
   const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
@@ -4237,6 +4282,9 @@ export async function ejecutarCascadaAgenteOmnicanal({
         consultaCambioAnio: clasificacion.consultaCambioAnio || null,
         lecturaImagenIa: lecturaFotoEfectiva || null,
         vehiculoExtraidoFoto: vehiculoFotoEfectivo || null,
+        ultimaIngestaOrigenAiloo,
+        ultimaSincronizacionCatalogo,
+        ahoraMs: ahoraMsEfectivo,
       });
     } else if (clasificacion.tipo === 'PIDIO_ENVIO_SIN_COMUNA') {
       accionTomadaConv = 'solicitud_comuna_para_envio';
@@ -4618,22 +4666,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
   const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo, carritoActual);
-
-  const {
-    todasReglas,
-    itemsInventario,
-    indiceFitmentFrp,
-    ultimaSincronizacionCatalogo: ultimaSyncCache,
-    ultimaIngestaOrigenAiloo: ultimaOrigenCache,
-  } = await obtenerCatalogoEInteligenciaCacheada();
-  const ultimaSincronizacionCatalogo =
-    ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
-  const ultimaIngestaOrigenAiloo =
-    ultimaIngestaOrigenEfectiva !== undefined
-      ? ultimaIngestaOrigenEfectiva
-      : ultimaSyncEfectiva !== undefined
-      ? ultimaSyncEfectiva
-      : ultimaOrigenCache || ultimaSyncCache;
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];

@@ -55,12 +55,17 @@ export function esItemBateriaAutomotriz(item = {}) {
     .replace(/[\u0300-\u036f]/g, '')
     .split(/\s+PARA\s+/)[0]
     .trim();
+  const categoriaPieza = String(item?.categoria || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
   const resumenConsulta = String(item?.subConsultaResumen || '')
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
-  const textoPieza = `${nombrePieza} ${resumenConsulta}`.trim();
+  const textoPieza = `${nombrePieza} ${categoriaPieza} ${resumenConsulta}`.trim();
   return (
     /\bBATERIAS?\b/.test(textoPieza) &&
     !/\b(SOPORTE|BORNE|CABLE|FUNDA|TAPA|CAJA|ALTERNADOR|ARRANQUE|PARTIDA|MOTOR)\b/.test(nombrePieza)

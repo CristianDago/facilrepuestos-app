@@ -140,6 +140,9 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   consultaCambioAnio = null,
   lecturaImagenIa = '',
   vehiculoExtraidoFoto = null,
+  ultimaIngestaOrigenAiloo = null,
+  ultimaSincronizacionCatalogo = null,
+  ahoraMs = Date.now(),
 }) {
   const limpio = String(textoCliente || '')
     .toLowerCase()
@@ -265,9 +268,17 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
         origenLower === 'stock_propio' ||
         origenLower === 'portal_proveedor_local' ||
         origenLower === 'bodega_local');
+    const nombreNormBat = String(item.nombre || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const categoriaNormBat = String(item.categoria || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
     const esBateriaItem =
-      /\bBATERIA\b/i.test(String(item.nombre || '')) ||
-      /\bBATERIA\b/i.test(String(item.categoria || '')) ||
+      /\bBATERIAS?\b/.test(nombreNormBat) ||
+      /\bBATERIAS?\b/.test(categoriaNormBat) ||
       /\bBAT-\d+/i.test(skuUpper);
     const sufijoEntregaStock = esBateriaItem
       ? '(exclusivo para retiro en Enrique Olivares 224, La Florida)'
@@ -285,8 +296,12 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
         `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
       );
     }
-    const tsOrigenIso = item.ultimaIngestaOrigenAiloo || null;
+    const tsOrigenIso =
+      ultimaIngestaOrigenAiloo !== undefined && ultimaIngestaOrigenAiloo !== null
+        ? ultimaIngestaOrigenAiloo
+        : item.ultimaIngestaOrigenAiloo || null;
     const tsCopiaIso =
+      ultimaSincronizacionCatalogo ||
       item.ultimaSincronizacionCatalogo ||
       item.ultimaIngestaAiloo ||
       item.updatedAt ||
@@ -296,7 +311,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     const tsRef = tieneOrigen ? tsOrigenIso : tsCopiaIso;
     const tsMs = tsRef ? new Date(tsRef).getTime() : NaN;
     if (Number.isFinite(tsMs) && tsMs > 0) {
-      const diffMs = Math.max(0, Date.now() - tsMs);
+      const diffMs = Math.max(0, ahoraMs - tsMs);
       const min = Math.max(1, Math.round(diffMs / 60000));
       const hrs = Math.max(1, Math.round(diffMs / 3600000));
       const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;

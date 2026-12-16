@@ -20,6 +20,7 @@ import {
 import {
   sincronizarCatalogoNodoAiloo,
   sincronizarTodosLosNodosAiloo,
+  liberarLocksNodosAiloo,
   calcularHashCatalogoItem,
 } from '../services/ailooCatalogSync.js';
 import {
@@ -63,6 +64,7 @@ export async function requireSyncAccess(req, res, next) {
     const bearerToken = authHeader.slice('Bearer '.length).trim();
     if (bearerToken && !bearerToken.startsWith('dev-token:')) {
       const verifyFn =
+        process.env.ALLOW_TEST_OVERRIDES === '1' &&
         typeof req.oidcVerifyIdTokenOverride === 'function'
           ? req.oidcVerifyIdTokenOverride
           : (opts) => oidcClient.verifyIdToken(opts);
@@ -525,25 +527,59 @@ router.post('/sync', requireSyncAccess, async (req, res, next) => {
 
 // POST /api/woocommerce/sync-ailoo
 // Ingesta incrementalmente (Delta) los catálogos de TODOS los nodos Ailoo activos (`soluparts`)
-// hacia Firebase `inventario`. Si `autoSyncWoo: true`, dispara inmediatamente el Delta Sync a WooCommerce
-// y deja corriendo el job en background hasta vaciar toda la cola de pendientes.
-router.post('/sync-ailoo', requireSyncAccess, async (req, res, next) => {
+// hacia Firebase `inventario`. Si `autoSyncWoo: true`, mantiene `syncLockUntil` activo durante
+// ambas fases (BigQuery -> Firestore + lote de 200 a WooCommerce) y lo libera siempre en `finally`.
+export async function ejecutarEndpointSyncAiloo(req, res, next) {
+  let nodosConLock = [];
   try {
     const forzar = Boolean(req.body?.forzar);
     const autoSyncWoo = req.body?.autoSyncWoo !== false;
     const repararStockStatus = Boolean(req.body?.repararStockStatus);
-    const ingesta = await sincronizarTodosLosNodosAiloo({ forzar });
+    const permitirOverrideTest =
+      process.env.NODE_ENV !== 'production' || process.env.ALLOW_TEST_OVERRIDES === '1';
+    const obtenerOrigenOverride =
+      permitirOverrideTest && typeof req.obtenerOrigenOverride === 'function'
+        ? req.obtenerOrigenOverride
+        : null;
+    const sincronizarWooFn =
+      permitirOverrideTest && typeof req.sincronizarWooOverride === 'function'
+        ? req.sincronizarWooOverride
+        : sincronizarInventarioConWooCommerce;
+
+    const ingesta = await sincronizarTodosLosNodosAiloo({
+      forzar,
+      mantenerLockAlSalir: autoSyncWoo,
+      obtenerOrigenOverride,
+    });
+    nodosConLock = Array.isArray(ingesta.nodosConLockMantenido)
+      ? ingesta.nodosConLockMantenido
+      : [];
+
+    if (ingesta.omitidoPorLock) {
+      return res.json({
+        success: true,
+        omitido: 'omitido: sync_en_curso_lock_activo',
+        motivoOmitido: 'sync_en_curso_lock_activo',
+        data: {
+          omitido: 'omitido: sync_en_curso_lock_activo',
+          ingesta,
+          wooSync: null,
+          jobBackground: obtenerEstadoJobSyncDeltaWoo(),
+        },
+      });
+    }
+
     let wooSync = null;
-    if (autoSyncWoo) {
-      wooSync = await sincronizarInventarioConWooCommerce({ soloDelta: true, maxItems: 200 });
-      if ((wooSync.pendientesRestantes || 0) > 0 || repararStockStatus) {
+    if (autoSyncWoo && nodosConLock.length > 0) {
+      wooSync = await sincronizarWooFn({ soloDelta: true, maxItems: 200 });
+      if ((wooSync?.pendientesRestantes || 0) > 0 || repararStockStatus) {
         ejecutarCicloCompletoAilooYWooEnBackground({
           ejecutarIngestaAiloo: false,
           sincronizarTodosStockStatus: repararStockStatus,
         });
       }
     }
-    res.json({
+    return res.json({
       success: true,
       data: {
         ingesta,
@@ -552,26 +588,50 @@ router.post('/sync-ailoo', requireSyncAccess, async (req, res, next) => {
       },
     });
   } catch (error) {
-    next(error);
+    if (typeof next === 'function') return next(error);
+    throw error;
+  } finally {
+    if (nodosConLock.length > 0) {
+      await liberarLocksNodosAiloo(nodosConLock);
+    }
   }
-});
+}
+
+router.post('/sync-ailoo', requireSyncAccess, ejecutarEndpointSyncAiloo);
 
 // POST /api/woocommerce/sync-ailoo/:nodoId
 // Ingesta incrementalmente (Delta) el catálogo de un nodo Ailoo específico (`soluparts` o `global`)
 // hacia Firebase `inventario`.
 router.post('/sync-ailoo/:nodoId', requireSyncAccess, async (req, res, next) => {
+  const { nodoId } = req.params;
+  let lockMantenido = false;
   try {
-    const { nodoId } = req.params;
     const forzar = Boolean(req.body?.forzar);
     const autoSyncWoo = Boolean(req.body?.autoSyncWoo);
-    const ingesta = await sincronizarCatalogoNodoAiloo(nodoId, { forzar });
+    const ingesta = await sincronizarCatalogoNodoAiloo(nodoId, {
+      forzar,
+      mantenerLockAlSalir: autoSyncWoo,
+    });
+    lockMantenido = Boolean(ingesta.lockMantenido);
+    if (ingesta.motivoOmitido === 'sync_en_curso_lock_activo') {
+      return res.json({
+        success: true,
+        omitido: 'omitido: sync_en_curso_lock_activo',
+        motivoOmitido: 'sync_en_curso_lock_activo',
+        data: { ingesta, wooSync: null },
+      });
+    }
     let wooSync = null;
-    if (autoSyncWoo) {
+    if (autoSyncWoo && lockMantenido) {
       wooSync = await sincronizarInventarioConWooCommerce({ soloDelta: true });
     }
-    res.json({ success: true, data: { ingesta, wooSync } });
+    return res.json({ success: true, data: { ingesta, wooSync } });
   } catch (error) {
-    next(error);
+    return next(error);
+  } finally {
+    if (lockMantenido) {
+      await liberarLocksNodosAiloo([nodoId]);
+    }
   }
 });
 

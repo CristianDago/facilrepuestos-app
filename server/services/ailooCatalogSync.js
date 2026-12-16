@@ -626,15 +626,29 @@ function obtenerHoraActualChile(ahoraMs = Date.now()) {
   }
 }
 
+export async function liberarLocksNodosAiloo(nodoIds = []) {
+  const ids = Array.isArray(nodoIds) ? nodoIds.filter(Boolean) : [nodoIds].filter(Boolean);
+  for (const id of ids) {
+    await db
+      .collection('nodos_ailoo')
+      .doc(String(id))
+      .update({ syncLockUntil: null })
+      .catch(() => null);
+  }
+}
+
 /**
  * Sincroniza incrementalmente (Delta) el catálogo de un nodo Ailoo (`soluparts` o `global`)
  * hacia la colección `inventario` de Firebase.
  * - Solo escribe en Firestore los ítems nuevos o cuyo `deltaHash` haya cambiado (o si `forzar=true`).
  * - Marca `needsWooSync: true` únicamente en los documentos con cambios reales.
- * - Protege contra corridas superpuestas mediante un bloqueo en Firestore con TTL (`syncLockUntil`),
- *   liberándolo siempre en `finally`.
+ * - Protege contra corridas superpuestas mediante un bloqueo en Firestore con TTL (`syncLockUntil` = 600 s),
+ *   pudiendo mantenerse activo hasta finalizar el lote de WooCommerce (`mantenerLockAlSalir=true`) y liberándose siempre en `finally`.
  */
-export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = {}) {
+export async function sincronizarCatalogoNodoAiloo(
+  nodoId,
+  { forzar = false, mantenerLockAlSalir = false, obtenerOrigenOverride = null } = {}
+) {
   const inicioMs = Date.now();
   const nodoRef = db.collection('nodos_ailoo').doc(nodoId);
   const nodoDoc = await nodoRef.get();
@@ -718,9 +732,13 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
 
   const lockUntilIso = new Date(Date.now() + SYNC_LOCK_TTL_MS).toISOString();
   await nodoRef.update({ syncLockUntil: lockUntilIso }).catch(() => null);
+  let mantenerLockActivoParaCaller = false;
 
   try {
-    const origen = await obtenerCatalogoDesdeOrigenAiloo(nodo);
+    const origen =
+      typeof obtenerOrigenOverride === 'function'
+        ? await obtenerOrigenOverride(nodo)
+        : await obtenerCatalogoDesdeOrigenAiloo(nodo);
     const ahora = new Date().toISOString();
 
     // Si BigQuery falla o devuelve 0 ítems, NO actualizar ultimaSincronizacionCatalogo ni ultimaIngestaOrigenAiloo ni tocar el inventario;
@@ -803,25 +821,69 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
     }
 
     // Protección contra caída anómala o colisión de ingesta en origen:
-    // Si totalLeidos cae por debajo del 80% del ultimoResumenCatalogo.totalLeidos previo
-    // o los agotados nuevos superan MAX_AGOTADOS_POR_CORRIDA_SYNC, abortar SIN escribir en inventario
-    // y SIN actualizar ultimaSincronizacionCatalogo ni ultimaIngestaOrigenAiloo.
+    // Si no existe ultimoResumenCatalogo.totalLeidos previo (prevTotalLeidos === 0, primera corrida), NO bloquea.
+    // Si existe prevTotalLeidos > 0 y totalLeidos cae por debajo del 80% o los agotados nuevos superan MAX_AGOTADOS_POR_CORRIDA_SYNC:
+    // - Con forzar=false: aborta SIN escribir en inventario y SIN actualizar ultimaSincronizacionCatalogo ni ultimaIngestaOrigenAiloo.
+    // - Con forzar=true: omite el bloqueo emitiendo un console.warn estructurado de advertencia.
     const prevTotalLeidos = Number(nodo.ultimoResumenCatalogo?.totalLeidos || 0);
     const minLeidosRequeridos =
       prevTotalLeidos > 0 ? Math.ceil(prevTotalLeidos * UMBRAL_MIN_PROPORCION_LEIDOS_SYNC) : 0;
-    const caidaPorTotalLeidos =
-      !forzar && prevTotalLeidos > 0 && origen.items.length < minLeidosRequeridos;
-    const caidaPorExcesoAgotados =
-      !forzar && prevTotalLeidos > 0 && candidatosAgotados.length > MAX_AGOTADOS_POR_CORRIDA_SYNC;
+    const detectaCaidaPorTotalLeidos =
+      prevTotalLeidos > 0 && origen.items.length < minLeidosRequeridos;
+    const detectaCaidaPorExcesoAgotados =
+      prevTotalLeidos > 0 && candidatosAgotados.length > MAX_AGOTADOS_POR_CORRIDA_SYNC;
 
-    if (caidaPorTotalLeidos || caidaPorExcesoAgotados) {
-      const detalleCaida = caidaPorTotalLeidos
+    if (detectaCaidaPorTotalLeidos || detectaCaidaPorExcesoAgotados) {
+      const detalleCaida = detectaCaidaPorTotalLeidos
         ? `Caída anómala de lectura: totalLeidos=${origen.items.length} < 80% de prevTotalLeidos=${prevTotalLeidos} (mínimo requerido=${minLeidosRequeridos})`
         : `Caída anómala por exceso de agotados: agotadosNuevos=${candidatosAgotados.length} > umbral=${MAX_AGOTADOS_POR_CORRIDA_SYNC}`;
-      console.error(
-        JSON.stringify({
-          evento: 'sync_catalogo_fallo',
+
+      if (!forzar) {
+        console.error(
+          JSON.stringify({
+            evento: 'sync_catalogo_fallo',
+            motivo: 'caida_anomala',
+            nodoId: nodo.id,
+            vistaOrigen: origen.vistaOrigen,
+            modoOrigen: origen.modoOrigen || 'desconocido',
+            totalLeidos: origen.items.length,
+            prevTotalLeidos,
+            minLeidosRequeridos,
+            agotadosNuevos: candidatosAgotados.length,
+            maxAgotadosPermitidos: MAX_AGOTADOS_POR_CORRIDA_SYNC,
+            error: detalleCaida,
+            timestamp: ahora,
+          })
+        );
+        await nodoRef.update({
+          ultimoError: detalleCaida,
+          ultimoIntentoFallido: ahora,
+        });
+        return {
+          nodoId: nodo.id,
+          nombreNodo: nodo.nombre,
+          prefijoSku: nodo.prefijoSku,
+          margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+          vistaOrigen: origen.vistaOrigen,
+          modoOrigen: origen.modoOrigen,
+          totalLeidos: origen.items.length,
+          prevTotalLeidos,
+          nuevos: 0,
+          actualizados: 0,
+          agotados: 0,
+          sinCambiosOmitidos: 0,
+          itemsConDelta: [],
+          abortadoPorCaidaAnomala: true,
           motivo: 'caida_anomala',
+          errorSync: detalleCaida,
+          ultimoIntentoFallido: ahora,
+        };
+      }
+
+      console.warn(
+        JSON.stringify({
+          evento: 'sync_catalogo_forzado_sobre_caida_anomala',
+          motivo: 'forzar_true_omite_caida_anomala',
           nodoId: nodo.id,
           vistaOrigen: origen.vistaOrigen,
           modoOrigen: origen.modoOrigen || 'desconocido',
@@ -830,33 +892,10 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
           minLeidosRequeridos,
           agotadosNuevos: candidatosAgotados.length,
           maxAgotadosPermitidos: MAX_AGOTADOS_POR_CORRIDA_SYNC,
-          error: detalleCaida,
+          advertencia: detalleCaida,
           timestamp: ahora,
         })
       );
-      await nodoRef.update({
-        ultimoError: detalleCaida,
-        ultimoIntentoFallido: ahora,
-      });
-      return {
-        nodoId: nodo.id,
-        nombreNodo: nodo.nombre,
-        prefijoSku: nodo.prefijoSku,
-        margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
-        vistaOrigen: origen.vistaOrigen,
-        modoOrigen: origen.modoOrigen,
-        totalLeidos: origen.items.length,
-        prevTotalLeidos,
-        nuevos: 0,
-        actualizados: 0,
-        agotados: 0,
-        sinCambiosOmitidos: 0,
-        itemsConDelta: [],
-        abortadoPorCaidaAnomala: true,
-        motivo: 'caida_anomala',
-        errorSync: detalleCaida,
-        ultimoIntentoFallido: ahora,
-      };
     }
 
     let nuevos = 0;
@@ -1067,6 +1106,8 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       );
     }
 
+    mantenerLockActivoParaCaller = Boolean(mantenerLockAlSalir);
+
     return {
       nodoId: nodo.id,
       nombreNodo: nodo.nombre,
@@ -1083,10 +1124,13 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       ultimaIngestaOrigenAiloo,
       edadOrigenMin,
       itemsConDelta,
+      lockMantenido: mantenerLockActivoParaCaller,
       sincronizadoEn: ahora,
     };
   } finally {
-    await nodoRef.update({ syncLockUntil: null }).catch(() => null);
+    if (!mantenerLockActivoParaCaller) {
+      await nodoRef.update({ syncLockUntil: null }).catch(() => null);
+    }
   }
 }
 
@@ -1094,7 +1138,11 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
  * Ejecuta la ingesta Delta de catálogo para los nodos Ailoo activos (`soluparts`).
  * Global Repuestos queda excluido como nodo Ailoo/ERP interno ya que opera por cotización WhatsApp en la Mesa de Abastecimiento.
  */
-export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
+export async function sincronizarTodosLosNodosAiloo({
+  forzar = false,
+  mantenerLockAlSalir = false,
+  obtenerOrigenOverride = null,
+} = {}) {
   // Eliminar cualquier nodo 'global' residual en nodos_ailoo
   await db.collection('nodos_ailoo').doc('global').delete().catch(() => null);
 
@@ -1171,9 +1219,17 @@ export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
 
   const resultados = [];
   for (const nodo of nodos) {
-    const res = await sincronizarCatalogoNodoAiloo(nodo.id, { forzar });
+    const res = await sincronizarCatalogoNodoAiloo(nodo.id, {
+      forzar,
+      mantenerLockAlSalir,
+      obtenerOrigenOverride,
+    });
     resultados.push(res);
   }
+
+  const nodosConLockMantenido = resultados.filter(r => r.lockMantenido).map(r => r.nodoId);
+  const omitidoPorLock =
+    resultados.length > 0 && resultados.every(r => r.motivoOmitido === 'sync_en_curso_lock_activo');
 
   return {
     totalNodos: resultados.length,
@@ -1183,6 +1239,9 @@ export async function sincronizarTodosLosNodosAiloo({ forzar = false } = {}) {
     totalAgotados: resultados.reduce((acc, r) => acc + (r.agotados || 0), 0),
     totalSinCambiosOmitidos: resultados.reduce((acc, r) => acc + r.sinCambiosOmitidos, 0),
     nodos: resultados,
+    nodosConLockMantenido,
+    omitidoPorLock,
+    ...(omitidoPorLock ? { omitidoMotivo: 'sync_en_curso_lock_activo' } : {}),
     sincronizadoEn: new Date().toISOString(),
   };
 }

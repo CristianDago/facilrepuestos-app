@@ -137,10 +137,58 @@ let cacheCatalogoAgente = {
   palabrasPiezasCatalogo: null,
   ultimaSincronizacionCatalogo: null,
   ultimaIngestaOrigenAiloo: null,
+  nodoTimestampExpiraEn: 0,
   expiraEn: 0,
   inicializadoDemo: false,
 };
 const CACHE_AGENTE_TTL_MS = 3 * 60 * 1000;
+
+export function invalidarCacheCatalogoAgenteParaPruebas({
+  incluirInicializadoDemo = false,
+} = {}) {
+  const permitir =
+    process.env.NODE_ENV !== 'production' || process.env.ALLOW_TEST_OVERRIDES === '1';
+  if (!permitir) return false;
+  cacheCatalogoAgente.expiraEn = 0;
+  cacheCatalogoAgente.nodoTimestampExpiraEn = 0;
+  cacheCatalogoAgente.itemsInventario = null;
+  cacheCatalogoAgente.todasReglas = null;
+  if (incluirInicializadoDemo) {
+    cacheCatalogoAgente.inicializadoDemo = false;
+  }
+  return true;
+}
+
+async function obtenerTimestampsNodoSolupartsCacheado({ forzar = false } = {}) {
+  const ahora = Date.now();
+  if (
+    !forzar &&
+    (ahora < cacheCatalogoAgente.expiraEn || ahora < cacheCatalogoAgente.nodoTimestampExpiraEn)
+  ) {
+    return {
+      ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo || null,
+      ultimaIngestaOrigenAiloo: cacheCatalogoAgente.ultimaIngestaOrigenAiloo || null,
+    };
+  }
+  const nodoSolSnap = await db
+    .collection(COLECCION_NODOS_AILOO)
+    .doc('soluparts')
+    .get()
+    .catch(() => null);
+  const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
+  const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
+  const ultimaIngestaOrigenAiloo =
+    nodoSolData.ultimaIngestaOrigenAiloo ||
+    nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
+    null;
+  cacheCatalogoAgente.ultimaSincronizacionCatalogo = ultimaSincronizacionCatalogo;
+  cacheCatalogoAgente.ultimaIngestaOrigenAiloo = ultimaIngestaOrigenAiloo;
+  cacheCatalogoAgente.nodoTimestampExpiraEn = ahora + CACHE_AGENTE_TTL_MS;
+  return {
+    ultimaSincronizacionCatalogo,
+    ultimaIngestaOrigenAiloo,
+  };
+}
 
 /**
  * Indexa dinámicamente todas las palabras reales de nombres de repuestos (antes de "PARA")
@@ -336,6 +384,7 @@ async function obtenerCatalogoEInteligenciaCacheada({
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo,
     ultimaIngestaOrigenAiloo,
+    nodoTimestampExpiraEn: ahora + CACHE_AGENTE_TTL_MS,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
   return {
@@ -2795,7 +2844,29 @@ export async function ejecutarCascadaAgenteOmnicanal({
   lecturaImagenIa = '',
   modoForzado = 'auto', // 'auto' | 'forzar_escalamiento' | 'forzar_mesa_wsp'
 }) {
-  await asegurarDatosInicialesAgente();
+  const esSaludoPuroSinDatos =
+    !fotoUrl &&
+    !transcripcionAudio &&
+    !patenteForzada &&
+    !vehiculoExtraidoFoto &&
+    !sesion?.vehiculoContexto &&
+    !sesion?.repuestoPendienteContexto &&
+    (!Array.isArray(sesion?.carritoCotizado) || sesion.carritoCotizado.length === 0) &&
+    /^(?:hola|buenas|buenos\s+dias|buenas\s+tardes|buenas\s+noches|alo|ola)[!.,?\s]*$/i.test(
+      String(textoCliente || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+    );
+  if (esSaludoPuroSinDatos) {
+    // En un saludo trivial ("hola"), no bloquear esperando la carga en frío de 7.800+ ítems;
+    // disparar precalentamiento en background si aún no se ha inicializado.
+    if (!cacheCatalogoAgente.inicializadoDemo) {
+      asegurarDatosInicialesAgente().catch(() => null);
+    }
+  } else {
+    await asegurarDatosInicialesAgente();
+  }
 
   // Auto-recuperar vehículo y carrito desde la traza reciente de `sesion.mensajes` si por concurrencia en ráfaga quedaron vacíos en el nivel raíz
   if (Array.isArray(sesion?.mensajes) && sesion.mensajes.length > 0) {
@@ -4014,32 +4085,22 @@ export async function ejecutarCascadaAgenteOmnicanal({
   // Si pasaron más de 6 horas (360 min) de inactividad y el cliente ahora pide buscar un repuesto nuevo,
   // no mezclar ni arrastrar el carrito de días anteriores: iniciar el carrito limpio para la cotización de hoy.
   const minutosInactivoActual = calcularMinutosInactividadSesion(sesion);
-  const ahoraMsEfectivo = sesion?.ahoraReferenciaIso
-    ? new Date(sesion.ahoraReferenciaIso).getTime()
-    : Date.now();
+  const permitirOverridesPrueba = process.env.ALLOW_TEST_OVERRIDES === '1';
+  const ahoraMsEfectivo =
+    permitirOverridesPrueba && sesion?.ahoraReferenciaIso
+      ? new Date(sesion.ahoraReferenciaIso).getTime()
+      : Date.now();
   const ultimaSyncEfectiva =
-    sesion?.ultimaSincronizacionCatalogoOverride !== undefined
+    permitirOverridesPrueba && sesion?.ultimaSincronizacionCatalogoOverride !== undefined
       ? sesion.ultimaSincronizacionCatalogoOverride
       : undefined;
   const ultimaIngestaOrigenEfectiva =
-    sesion?.ultimaIngestaOrigenAilooOverride !== undefined
+    permitirOverridesPrueba && sesion?.ultimaIngestaOrigenAilooOverride !== undefined
       ? sesion.ultimaIngestaOrigenAilooOverride
       : undefined;
-  const {
-    todasReglas,
-    itemsInventario,
-    indiceFitmentFrp,
-    ultimaSincronizacionCatalogo: ultimaSyncCache,
-    ultimaIngestaOrigenAiloo: ultimaOrigenCache,
-  } = await obtenerCatalogoEInteligenciaCacheada({
-    refrescarSoloNodo: Boolean(sesion?.forzarRecargaCacheNodo),
-  });
-  const ultimaSincronizacionCatalogo =
-    ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
-  const ultimaIngestaOrigenAiloo =
-    ultimaIngestaOrigenEfectiva !== undefined
-      ? ultimaIngestaOrigenEfectiva
-      : ultimaOrigenCache ?? null;
+  const forzarRecargaNodoTest = Boolean(
+    permitirOverridesPrueba && sesion?.forzarRecargaCacheNodo
+  );
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 (REGLAS + GEMINI 2.5 FLASH) ───
   const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
@@ -4047,7 +4108,6 @@ export async function ejecutarCascadaAgenteOmnicanal({
     analisisNegacionTurno.textoSinNegaciones,
     vehiculo
   );
-  const permitirOverridesPrueba = process.env.ALLOW_TEST_OVERRIDES === '1';
   const ahoraReferenciaMs = permitirOverridesPrueba
     ? Number(sesion.ahoraReferenciaMs) ||
       (sesion.ahoraReferenciaIso ? Date.parse(sesion.ahoraReferenciaIso) : 0) ||
@@ -4275,6 +4335,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       });
     } else if (clasificacion.tipo === 'PREGUNTA_SOBRE_PRODUCTO_COTIZADO') {
       accionTomadaConv = 'respuesta_contextual_producto_cotizado';
+      const tsNodo = await obtenerTimestampsNodoSolupartsCacheado({
+        forzar: forzarRecargaNodoTest,
+      });
+      const ultimaSincronizacionCatalogoConv =
+        ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : tsNodo.ultimaSincronizacionCatalogo;
+      const ultimaIngestaOrigenAilooConv =
+        ultimaIngestaOrigenEfectiva !== undefined
+          ? ultimaIngestaOrigenEfectiva
+          : tsNodo.ultimaIngestaOrigenAiloo ?? null;
       hechoBase = construirRespuestaPreguntaSobreProductoCotizado({
         textoCliente: textoBruto,
         carritoCotizado: carritoActual,
@@ -4282,8 +4351,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
         consultaCambioAnio: clasificacion.consultaCambioAnio || null,
         lecturaImagenIa: lecturaFotoEfectiva || null,
         vehiculoExtraidoFoto: vehiculoFotoEfectivo || null,
-        ultimaIngestaOrigenAiloo,
-        ultimaSincronizacionCatalogo,
+        ultimaIngestaOrigenAiloo: ultimaIngestaOrigenAilooConv,
+        ultimaSincronizacionCatalogo: ultimaSincronizacionCatalogoConv,
         ahoraMs: ahoraMsEfectivo,
       });
     } else if (clasificacion.tipo === 'PIDIO_ENVIO_SIN_COMUNA') {
@@ -4665,7 +4734,24 @@ export async function ejecutarCascadaAgenteOmnicanal({
       : textoCombinado;
 
   // ─── PASO 2 Y 3: SOPORTE MULTI-ÍTEM (CATÁLOGO UNIFICADO + MEMORIA IA) ──────
+  // Carga perezosa: solo los turnos que llegan a búsqueda de catálogo cargan/refrescan los 7.800+ ítems.
   const subConsultas = extraerMultiplesRepuestos(textoBusquedaEfectivo, vehiculo, carritoActual);
+
+  const {
+    todasReglas,
+    itemsInventario,
+    indiceFitmentFrp,
+    ultimaSincronizacionCatalogo: ultimaSyncCache,
+    ultimaIngestaOrigenAiloo: ultimaOrigenCache,
+  } = await obtenerCatalogoEInteligenciaCacheada({
+    refrescarSoloNodo: forzarRecargaNodoTest,
+  });
+  const ultimaSincronizacionCatalogo =
+    ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
+  const ultimaIngestaOrigenAiloo =
+    ultimaIngestaOrigenEfectiva !== undefined
+      ? ultimaIngestaOrigenEfectiva
+      : ultimaOrigenCache ?? null;
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];

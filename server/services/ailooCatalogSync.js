@@ -223,6 +223,7 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
       // En v_agente_catalogo (70_sucursales.sql), un producto aparece en varias filas
       // (una por cada vehículo compatible). Agrupamos por producto_id para consolidar
       // todas sus marcas/modelos compatibles sin duplicar documentos en Firestore.
+      const rawInvTable = `${nodo.projectId}.${datasetId}.raw_inventario`;
       const query = `
         SELECT
           CAST(producto_id AS STRING) AS id_ailoo,
@@ -263,7 +264,12 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
             (SELECT STRING_AGG(CONCAT(s.sucursal, ' (', CAST(CAST(s.cantidad AS INT64) AS STRING), ')'), ' · ')
              FROM UNNEST(sucursales) s
              WHERE UPPER(IFNULL(s.sucursal, '')) NOT LIKE '%SERENA%')
-          ) AS ubicacion_bodega
+          ) AS ubicacion_bodega,
+          (
+            SELECT FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E3SZ', MAX(_ingestado_en))
+            FROM \`${rawInvTable}\`
+            WHERE _fecha_snapshot >= DATE_SUB(CURRENT_DATE(), INTERVAL 2 DAY)
+          ) AS ultima_ingesta_origen_iso
         FROM \`${fullView}\`
         WHERE (IFNULL(stock_santiago, 0) + IFNULL(stock_rancagua, 0)) > 0 AND IFNULL(precio, 0) > 0
         GROUP BY producto_id
@@ -318,10 +324,13 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
       for (let intento = 1; intento <= 2; intento++) {
         try {
           const rows = await ejecutarConsultaBigQuery();
+          const ultimaIngestaOrigenAiloo =
+            rows[0]?.ultima_ingesta_origen_iso || null;
           return {
             modoOrigen: 'bigquery_live',
             vistaOrigen: fullView,
             items: rows,
+            ultimaIngestaOrigenAiloo,
             intentos: intento,
           };
         } catch (errIntento) {
@@ -583,15 +592,44 @@ function normalizarItemAilooAInventario(raw, nodo, docExistente = null) {
   };
 }
 
+export const SYNC_LOCK_TTL_MS =
+  Math.max(60, Number(process.env.AILOO_SYNC_LOCK_TTL_SECONDS || 300)) * 1000;
+export const UMBRAL_ORIGEN_DESACTUALIZADO_MIN = Number(
+  process.env.UMBRAL_ORIGEN_DESACTUALIZADO_MIN || 45
+);
+export const HORA_INICIO_ALERTA_ORIGEN_CHILE = Number(
+  process.env.HORA_INICIO_ALERTA_ORIGEN_CHILE || 9
+);
+export const HORA_FIN_ALERTA_ORIGEN_CHILE = Number(
+  process.env.HORA_FIN_ALERTA_ORIGEN_CHILE || 20
+);
+
+function obtenerHoraActualChile(ahoraMs = Date.now()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Santiago',
+      hour: 'numeric',
+      hour12: false,
+    }).formatToParts(new Date(ahoraMs));
+    const h = Number(parts.find(p => p.type === 'hour')?.value);
+    return Number.isFinite(h) ? h % 24 : new Date(ahoraMs).getUTCHours();
+  } catch {
+    return new Date(ahoraMs).getUTCHours();
+  }
+}
+
 /**
  * Sincroniza incrementalmente (Delta) el catálogo de un nodo Ailoo (`soluparts` o `global`)
  * hacia la colección `inventario` de Firebase.
  * - Solo escribe en Firestore los ítems nuevos o cuyo `deltaHash` haya cambiado (o si `forzar=true`).
  * - Marca `needsWooSync: true` únicamente en los documentos con cambios reales.
+ * - Protege contra corridas superpuestas mediante un bloqueo en Firestore con TTL (`syncLockUntil`),
+ *   liberándolo siempre en `finally`.
  */
 export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = {}) {
   const inicioMs = Date.now();
-  const nodoDoc = await db.collection('nodos_ailoo').doc(nodoId).get();
+  const nodoRef = db.collection('nodos_ailoo').doc(nodoId);
+  const nodoDoc = await nodoRef.get();
   if (!nodoDoc.exists) {
     throw new Error(`El nodo Ailoo "${nodoId}" no está registrado en nodos_ailoo.`);
   }
@@ -639,35 +677,325 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
     };
   }
 
-  const origen = await obtenerCatalogoDesdeOrigenAiloo(nodo);
-  const ahora = new Date().toISOString();
-
-  // Si BigQuery falla o devuelve 0 ítems, NO actualizar ultimaSincronizacionCatalogo ni tocar el inventario;
-  // registrar ultimoError y ultimoIntentoFallido y emitir log estructurado "sync_catalogo_fallo".
-  if (
-    origen.errorSync ||
-    origen.modoOrigen === 'bigquery_error' ||
-    !Array.isArray(origen.items) ||
-    origen.items.length === 0
-  ) {
-    const motivoError = String(
-      origen.errorSync || 'BigQuery devolvió 0 ítems para sincronizar'
-    ).slice(0, 400);
-    console.error(
+  // Bloqueo en Firestore con TTL para evitar superposición de dos corridas simultáneas
+  const lockExpiracionActualMs = nodo.syncLockUntil ? Date.parse(nodo.syncLockUntil) : NaN;
+  if (Number.isFinite(lockExpiracionActualMs) && lockExpiracionActualMs > Date.now()) {
+    const motivoLock = 'sync_en_curso_lock_activo';
+    console.log(
       JSON.stringify({
-        evento: 'sync_catalogo_fallo',
+        evento: 'sync_catalogo_omitido',
+        nodoId: nodo.id,
+        motivo: motivoLock,
+        syncLockUntil: nodo.syncLockUntil,
+        timestamp: new Date().toISOString(),
+      })
+    );
+    return {
+      nodoId: nodo.id,
+      nombreNodo: nodo.nombre,
+      prefijoSku: nodo.prefijoSku,
+      margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+      vistaOrigen: null,
+      modoOrigen: 'omitido_lock_activo',
+      omitido: true,
+      motivoOmitido: motivoLock,
+      totalLeidos: 0,
+      nuevos: 0,
+      actualizados: 0,
+      agotados: 0,
+      sinCambiosOmitidos: 0,
+      itemsConDelta: [],
+    };
+  }
+
+  const lockUntilIso = new Date(Date.now() + SYNC_LOCK_TTL_MS).toISOString();
+  await nodoRef.update({ syncLockUntil: lockUntilIso }).catch(() => null);
+
+  try {
+    const origen = await obtenerCatalogoDesdeOrigenAiloo(nodo);
+    const ahora = new Date().toISOString();
+
+    // Si BigQuery falla o devuelve 0 ítems, NO actualizar ultimaSincronizacionCatalogo ni ultimaIngestaOrigenAiloo ni tocar el inventario;
+    // registrar ultimoError y ultimoIntentoFallido y emitir log estructurado "sync_catalogo_fallo".
+    if (
+      origen.errorSync ||
+      origen.modoOrigen === 'bigquery_error' ||
+      !Array.isArray(origen.items) ||
+      origen.items.length === 0
+    ) {
+      const motivoError = String(
+        origen.errorSync || 'BigQuery devolvió 0 ítems para sincronizar'
+      ).slice(0, 400);
+      console.error(
+        JSON.stringify({
+          evento: 'sync_catalogo_fallo',
+          nodoId: nodo.id,
+          vistaOrigen: origen.vistaOrigen,
+          modoOrigen: origen.modoOrigen || 'desconocido',
+          totalLeidos: Array.isArray(origen.items) ? origen.items.length : 0,
+          error: motivoError,
+          timestamp: ahora,
+        })
+      );
+      await nodoRef.update({
+        ultimoError: motivoError,
+        ultimoIntentoFallido: ahora,
+      });
+      return {
+        nodoId: nodo.id,
+        nombreNodo: nodo.nombre,
+        prefijoSku: nodo.prefijoSku,
+        margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
+        vistaOrigen: origen.vistaOrigen,
+        modoOrigen: origen.modoOrigen,
+        totalLeidos: 0,
+        nuevos: 0,
+        actualizados: 0,
+        agotados: 0,
+        sinCambiosOmitidos: 0,
+        itemsConDelta: [],
+        errorSync: motivoError,
+        ultimoIntentoFallido: ahora,
+      };
+    }
+
+    // Cargar inventario existente para detectar cambios por deltaHash y evitar escrituras redundantes
+    const invSnap = await db.collection('inventario').get();
+    const existentesPorId = new Map();
+    const existentesPorCodigo = new Map();
+
+    invSnap.docs.forEach(doc => {
+      const data = doc.data();
+      existentesPorId.set(doc.id, { id: doc.id, ...data });
+      if (data.codigo && (data.nodoAilooId === nodo.id || data.proveedorId === nodo.id)) {
+        existentesPorCodigo.set(String(data.codigo).toUpperCase(), { id: doc.id, ...data });
+      }
+    });
+
+    let nuevos = 0;
+    let actualizados = 0;
+    let sinCambiosOmitidos = 0;
+    const itemsConDelta = [];
+
+    // Escritura por lotes (WriteBatch de máximo 400 operaciones por commit)
+    // para soportar 5.000 - 15.000 SKUs en segundos sin timeouts de Firestore.
+    const BATCH_LIMIT = 400;
+    let batch = db.batch();
+    let opsInBatch = 0;
+
+    async function flushBatch() {
+      if (opsInBatch > 0) {
+        await batch.commit();
+        batch = db.batch();
+        opsInBatch = 0;
+      }
+    }
+
+    const skusEnUso = new Map(); // skuPublicoFrp -> docId
+    for (const rawItem of origen.items) {
+      const codigoLookup = String(rawItem.codigo || '').trim().toUpperCase();
+      const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const compositeId = `ailoo_${nodo.id}_${idAiloo}`;
+
+      const existente = existentesPorId.get(compositeId) || (!idAiloo ? existentesPorCodigo.get(codigoLookup) : null) || null;
+      const targetDocId = existente ? existente.id : compositeId;
+
+      const { itemNormalizado } = normalizarItemAilooAInventario(rawItem, nodo, existente);
+      const ownerPrevio = skusEnUso.get(itemNormalizado.skuPublicoFrp);
+      if (ownerPrevio && ownerPrevio !== targetDocId) {
+        const suffix = String(idAiloo || targetDocId).replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(-6);
+        itemNormalizado.skuPublicoFrp = `${itemNormalizado.skuPublicoFrp}-${suffix}`;
+        itemNormalizado.deltaHash = calcularHashCatalogoItem(itemNormalizado);
+      }
+      skusEnUso.set(itemNormalizado.skuPublicoFrp, targetDocId);
+
+      if (!existente) {
+        const ref = db.collection('inventario').doc(targetDocId);
+        batch.set(ref, {
+          ...itemNormalizado,
+          needsWooSync: true,
+          wooSyncMotivo: 'nuevo_catalogo_ailoo',
+          createdAt: ahora,
+          updatedAt: ahora,
+          creadoEn: ahora,
+          actualizadoEn: ahora,
+          ultimaIngestaAiloo: ahora,
+        });
+        opsInBatch++;
+        nuevos++;
+        if (itemsConDelta.length < 200) {
+          itemsConDelta.push({
+            id: targetDocId,
+            skuPublicoFrp: itemNormalizado.skuPublicoFrp,
+            nombre: itemNormalizado.nombre,
+            accion: 'creado',
+            stock: itemNormalizado.stock,
+            precioVenta: itemNormalizado.precioVenta,
+          });
+        }
+      } else if (forzar || !existente.createdAt || existente.deltaHash !== itemNormalizado.deltaHash) {
+        const ref = db.collection('inventario').doc(targetDocId);
+        batch.update(ref, {
+          ...itemNormalizado,
+          needsWooSync: true,
+          wooSyncMotivo: 'delta_catalogo_ailoo',
+          createdAt: existente.createdAt || existente.creadoEn || ahora,
+          updatedAt: ahora,
+          actualizadoEn: ahora,
+          ultimaIngestaAiloo: ahora,
+        });
+        opsInBatch++;
+        actualizados++;
+        if (itemsConDelta.length < 200) {
+          itemsConDelta.push({
+            id: targetDocId,
+            skuPublicoFrp: itemNormalizado.skuPublicoFrp,
+            nombre: itemNormalizado.nombre,
+            accion: 'actualizado',
+            stock: itemNormalizado.stock,
+            precioVenta: itemNormalizado.precioVenta,
+          });
+        }
+      } else {
+        sinCambiosOmitidos++;
+      }
+
+      if (opsInBatch >= BATCH_LIMIT) {
+        await flushBatch();
+      }
+    }
+
+    // 8. Marcar con stock = 0 cualquier ítem existente de este nodo Ailoo que haya dejado de venir con stock > 0 en la vista
+    const idsVistosConStock = new Set();
+    for (const rawItem of origen.items) {
+      const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (idAiloo) {
+        idsVistosConStock.add(`ailoo_${nodo.id}_${idAiloo}`);
+      }
+    }
+
+    let agotados = 0;
+    if (origen.items.length > 100) {
+      for (const [docId, docData] of existentesPorId.entries()) {
+        const esDeEsteNodo =
+          docData.nodoAilooId === nodo.id ||
+          docData.proveedorId === nodo.id ||
+          docId.startsWith(`ailoo_${nodo.id}_`);
+        if (!esDeEsteNodo) continue;
+        if (idsVistosConStock.has(docId)) continue;
+        if (Number(docData.stock || 0) > 0) {
+          const actualizadoSinStock = {
+            ...docData,
+            stock: 0,
+            stockSantiago: 0,
+            stockRancagua: 0,
+            stockSerena: 0,
+            stockCentro: 0,
+            stockNorte: 0,
+            sucursalesConStock: 0,
+          };
+          const nuevoHash = calcularHashCatalogoItem(actualizadoSinStock);
+          const ref = db.collection('inventario').doc(docId);
+          batch.update(ref, {
+            stock: 0,
+            stockSantiago: 0,
+            stockRancagua: 0,
+            stockSerena: 0,
+            stockCentro: 0,
+            stockNorte: 0,
+            sucursalesConStock: 0,
+            deltaHash: nuevoHash,
+            needsWooSync: true,
+            wooSyncMotivo: 'agotado_en_ailoo',
+            updatedAt: ahora,
+            actualizadoEn: ahora,
+            ultimaIngestaAiloo: ahora,
+          });
+          opsInBatch++;
+          actualizados++;
+          agotados++;
+          if (itemsConDelta.length < 200) {
+            itemsConDelta.push({
+              id: docId,
+              skuPublicoFrp: docData.skuPublicoFrp || docData.codigo || docId,
+              nombre: docData.nombre || 'REPUESTO AILOO',
+              accion: 'agotado_stock_0',
+              stock: 0,
+              precioVenta: Number(docData.precioVenta || 0),
+            });
+          }
+          if (opsInBatch >= BATCH_LIMIT) {
+            await flushBatch();
+          }
+        }
+      }
+    }
+
+    await flushBatch();
+
+    const duracionMs = Math.max(0, Date.now() - inicioMs);
+    const ultimaIngestaOrigenAiloo = origen.ultimaIngestaOrigenAiloo || null;
+    const tsOrigenMs = ultimaIngestaOrigenAiloo ? Date.parse(ultimaIngestaOrigenAiloo) : NaN;
+    const edadOrigenMin = Number.isFinite(tsOrigenMs)
+      ? Math.max(0, Math.round((Date.now() - tsOrigenMs) / 60000))
+      : null;
+
+    await nodoRef.update({
+      ultimaSincronizacionCatalogo: ahora,
+      ...(ultimaIngestaOrigenAiloo ? { ultimaIngestaOrigenAiloo } : {}),
+      ultimoError: null,
+      ultimoResumenCatalogo: {
+        totalLeidos: origen.items.length,
+        nuevos,
+        actualizados,
+        agotados,
+        sinCambiosOmitidos,
+        modoOrigen: origen.modoOrigen,
+        duracionMs,
+        ...(ultimaIngestaOrigenAiloo ? { ultimaIngestaOrigenAiloo, edadOrigenMin } : {}),
+      },
+    });
+
+    console.log(
+      JSON.stringify({
+        evento: 'sync_catalogo_ok',
         nodoId: nodo.id,
         vistaOrigen: origen.vistaOrigen,
-        modoOrigen: origen.modoOrigen || 'desconocido',
-        totalLeidos: Array.isArray(origen.items) ? origen.items.length : 0,
-        error: motivoError,
+        totalLeidos: origen.items.length,
+        nuevos,
+        actualizados,
+        agotados,
+        sinCambiosOmitidos,
+        duracion: duracionMs,
+        ultimaIngestaOrigenAiloo,
+        edadOrigenMin,
         timestamp: ahora,
       })
     );
-    await db.collection('nodos_ailoo').doc(nodo.id).update({
-      ultimoError: motivoError,
-      ultimoIntentoFallido: ahora,
-    });
+
+    const horaChile = obtenerHoraActualChile();
+    const enHorarioHabilAlerta =
+      horaChile >= HORA_INICIO_ALERTA_ORIGEN_CHILE &&
+      horaChile < HORA_FIN_ALERTA_ORIGEN_CHILE;
+    if (
+      enHorarioHabilAlerta &&
+      edadOrigenMin !== null &&
+      edadOrigenMin > UMBRAL_ORIGEN_DESACTUALIZADO_MIN
+    ) {
+      console.warn(
+        JSON.stringify({
+          evento: 'origen_desactualizado',
+          nodoId: nodo.id,
+          vistaOrigen: origen.vistaOrigen,
+          ultimaIngestaOrigenAiloo,
+          edadOrigenMin,
+          umbralMin: UMBRAL_ORIGEN_DESACTUALIZADO_MIN,
+          horaChile,
+          timestamp: ahora,
+        })
+      );
+    }
+
     return {
       nodoId: nodo.id,
       nombreNodo: nodo.nombre,
@@ -675,237 +1003,20 @@ export async function sincronizarCatalogoNodoAiloo(nodoId, { forzar = false } = 
       margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
       vistaOrigen: origen.vistaOrigen,
       modoOrigen: origen.modoOrigen,
-      totalLeidos: 0,
-      nuevos: 0,
-      actualizados: 0,
-      agotados: 0,
-      sinCambiosOmitidos: 0,
-      itemsConDelta: [],
-      errorSync: motivoError,
-      ultimoIntentoFallido: ahora,
-    };
-  }
-
-  // Cargar inventario existente para detectar cambios por deltaHash y evitar escrituras redundantes
-  const invSnap = await db.collection('inventario').get();
-  const existentesPorId = new Map();
-  const existentesPorCodigo = new Map();
-
-  invSnap.docs.forEach(doc => {
-    const data = doc.data();
-    existentesPorId.set(doc.id, { id: doc.id, ...data });
-    if (data.codigo && (data.nodoAilooId === nodo.id || data.proveedorId === nodo.id)) {
-      existentesPorCodigo.set(String(data.codigo).toUpperCase(), { id: doc.id, ...data });
-    }
-  });
-
-  let nuevos = 0;
-  let actualizados = 0;
-  let sinCambiosOmitidos = 0;
-  const itemsConDelta = [];
-
-  // Escritura por lotes (WriteBatch de máximo 400 operaciones por commit)
-  // para soportar 5.000 - 15.000 SKUs en segundos sin timeouts de Firestore.
-  const BATCH_LIMIT = 400;
-  let batch = db.batch();
-  let opsInBatch = 0;
-
-  async function flushBatch() {
-    if (opsInBatch > 0) {
-      await batch.commit();
-      batch = db.batch();
-      opsInBatch = 0;
-    }
-  }
-
-  const skusEnUso = new Map(); // skuPublicoFrp -> docId
-  for (const rawItem of origen.items) {
-    const codigoLookup = String(rawItem.codigo || '').trim().toUpperCase();
-    const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    const compositeId = `ailoo_${nodo.id}_${idAiloo}`;
-
-    const existente = existentesPorId.get(compositeId) || (!idAiloo ? existentesPorCodigo.get(codigoLookup) : null) || null;
-    const targetDocId = existente ? existente.id : compositeId;
-
-    const { itemNormalizado } = normalizarItemAilooAInventario(rawItem, nodo, existente);
-    const ownerPrevio = skusEnUso.get(itemNormalizado.skuPublicoFrp);
-    if (ownerPrevio && ownerPrevio !== targetDocId) {
-      const suffix = String(idAiloo || targetDocId).replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(-6);
-      itemNormalizado.skuPublicoFrp = `${itemNormalizado.skuPublicoFrp}-${suffix}`;
-      itemNormalizado.deltaHash = calcularHashCatalogoItem(itemNormalizado);
-    }
-    skusEnUso.set(itemNormalizado.skuPublicoFrp, targetDocId);
-
-    if (!existente) {
-      const ref = db.collection('inventario').doc(targetDocId);
-      batch.set(ref, {
-        ...itemNormalizado,
-        needsWooSync: true,
-        wooSyncMotivo: 'nuevo_catalogo_ailoo',
-        createdAt: ahora,
-        updatedAt: ahora,
-        creadoEn: ahora,
-        actualizadoEn: ahora,
-        ultimaIngestaAiloo: ahora,
-      });
-      opsInBatch++;
-      nuevos++;
-      if (itemsConDelta.length < 200) {
-        itemsConDelta.push({
-          id: targetDocId,
-          skuPublicoFrp: itemNormalizado.skuPublicoFrp,
-          nombre: itemNormalizado.nombre,
-          accion: 'creado',
-          stock: itemNormalizado.stock,
-          precioVenta: itemNormalizado.precioVenta,
-        });
-      }
-    } else if (forzar || !existente.createdAt || existente.deltaHash !== itemNormalizado.deltaHash) {
-      const ref = db.collection('inventario').doc(targetDocId);
-      batch.update(ref, {
-        ...itemNormalizado,
-        needsWooSync: true,
-        wooSyncMotivo: 'delta_catalogo_ailoo',
-        createdAt: existente.createdAt || existente.creadoEn || ahora,
-        updatedAt: ahora,
-        actualizadoEn: ahora,
-        ultimaIngestaAiloo: ahora,
-      });
-      opsInBatch++;
-      actualizados++;
-      if (itemsConDelta.length < 200) {
-        itemsConDelta.push({
-          id: targetDocId,
-          skuPublicoFrp: itemNormalizado.skuPublicoFrp,
-          nombre: itemNormalizado.nombre,
-          accion: 'actualizado',
-          stock: itemNormalizado.stock,
-          precioVenta: itemNormalizado.precioVenta,
-        });
-      }
-    } else {
-      sinCambiosOmitidos++;
-    }
-
-    if (opsInBatch >= BATCH_LIMIT) {
-      await flushBatch();
-    }
-  }
-
-  // 8. Marcar con stock = 0 cualquier ítem existente de este nodo Ailoo que haya dejado de venir con stock > 0 en la vista
-  const idsVistosConStock = new Set();
-  for (const rawItem of origen.items) {
-    const idAiloo = String(rawItem.id_ailoo || rawItem.codigo || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    if (idAiloo) {
-      idsVistosConStock.add(`ailoo_${nodo.id}_${idAiloo}`);
-    }
-  }
-
-  let agotados = 0;
-  if (origen.items.length > 100) {
-    for (const [docId, docData] of existentesPorId.entries()) {
-      const esDeEsteNodo =
-        docData.nodoAilooId === nodo.id ||
-        docData.proveedorId === nodo.id ||
-        docId.startsWith(`ailoo_${nodo.id}_`);
-      if (!esDeEsteNodo) continue;
-      if (idsVistosConStock.has(docId)) continue;
-      if (Number(docData.stock || 0) > 0) {
-        const actualizadoSinStock = {
-          ...docData,
-          stock: 0,
-          stockSantiago: 0,
-          stockRancagua: 0,
-          stockSerena: 0,
-          stockCentro: 0,
-          stockNorte: 0,
-          sucursalesConStock: 0,
-        };
-        const nuevoHash = calcularHashCatalogoItem(actualizadoSinStock);
-        const ref = db.collection('inventario').doc(docId);
-        batch.update(ref, {
-          stock: 0,
-          stockSantiago: 0,
-          stockRancagua: 0,
-          stockSerena: 0,
-          stockCentro: 0,
-          stockNorte: 0,
-          sucursalesConStock: 0,
-          deltaHash: nuevoHash,
-          needsWooSync: true,
-          wooSyncMotivo: 'agotado_en_ailoo',
-          updatedAt: ahora,
-          actualizadoEn: ahora,
-          ultimaIngestaAiloo: ahora,
-        });
-        opsInBatch++;
-        actualizados++;
-        agotados++;
-        if (itemsConDelta.length < 200) {
-          itemsConDelta.push({
-            id: docId,
-            skuPublicoFrp: docData.skuPublicoFrp || docData.codigo || docId,
-            nombre: docData.nombre || 'REPUESTO AILOO',
-            accion: 'agotado_stock_0',
-            stock: 0,
-            precioVenta: Number(docData.precioVenta || 0),
-          });
-        }
-        if (opsInBatch >= BATCH_LIMIT) {
-          await flushBatch();
-        }
-      }
-    }
-  }
-
-  await flushBatch();
-
-  const duracionMs = Math.max(0, Date.now() - inicioMs);
-  await db.collection('nodos_ailoo').doc(nodo.id).update({
-    ultimaSincronizacionCatalogo: ahora,
-    ultimoError: null,
-    ultimoResumenCatalogo: {
-      totalLeidos: origen.items.length,
-      nuevos,
-      actualizados,
-      agotados,
-      sinCambiosOmitidos,
-      modoOrigen: origen.modoOrigen,
-      duracionMs,
-    },
-  });
-
-  console.log(
-    JSON.stringify({
-      evento: 'sync_catalogo_ok',
-      nodoId: nodo.id,
-      vistaOrigen: origen.vistaOrigen,
       totalLeidos: origen.items.length,
       nuevos,
       actualizados,
       agotados,
       sinCambiosOmitidos,
       duracion: duracionMs,
-      timestamp: ahora,
-    })
-  );
-
-  return {
-    nodoId: nodo.id,
-    nombreNodo: nodo.nombre,
-    prefijoSku: nodo.prefijoSku,
-    margenPct: nodo.id === 'soluparts' ? 0 : nodo.margenPct,
-    vistaOrigen: origen.vistaOrigen,
-    modoOrigen: origen.modoOrigen,
-    totalLeidos: origen.items.length,
-    nuevos,
-    actualizados,
-    agotados,
-    sinCambiosOmitidos,
-    duracion: duracionMs,
-    itemsConDelta,
-    sincronizadoEn: ahora,
-  };
+      ultimaIngestaOrigenAiloo,
+      edadOrigenMin,
+      itemsConDelta,
+      sincronizadoEn: ahora,
+    };
+  } finally {
+    await nodoRef.update({ syncLockUntil: null }).catch(() => null);
+  }
 }
 
 /**

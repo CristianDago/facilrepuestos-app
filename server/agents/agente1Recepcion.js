@@ -265,43 +265,54 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
         origenLower === 'stock_propio' ||
         origenLower === 'portal_proveedor_local' ||
         origenLower === 'bodega_local');
+    const esBateriaItem =
+      /\bBATERIA\b/i.test(String(item.nombre || '')) ||
+      /\bBATERIA\b/i.test(String(item.categoria || '')) ||
+      /\bBAT-\d+/i.test(skuUpper);
+    const sufijoEntregaStock = esBateriaItem
+      ? '(exclusivo para retiro en Enrique Olivares 224, La Florida)'
+      : '(retiro en Enrique Olivares 224, La Florida o despacho)';
     if (
       esBodegaPropiaOLocal &&
       !item.ultimaIngestaAiloo &&
-      !item.ultimaSincronizacionCatalogo
+      !item.ultimaSincronizacionCatalogo &&
+      !item.ultimaIngestaOrigenAiloo
     ) {
       return (
         `📦 **¡Sí, tenemos stock disponible (bodega propia)!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
           vehStr || 'vehículo'
-        }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
+        }** ${sufijoEntregaStock}.\n` +
         `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
       );
     }
-    const tsRef =
+    const tsOrigenIso = item.ultimaIngestaOrigenAiloo || null;
+    const tsCopiaIso =
       item.ultimaSincronizacionCatalogo ||
       item.ultimaIngestaAiloo ||
       item.updatedAt ||
       item.actualizadoEn ||
       null;
+    const tieneOrigen = Boolean(tsOrigenIso && Number.isFinite(new Date(tsOrigenIso).getTime()));
+    const tsRef = tieneOrigen ? tsOrigenIso : tsCopiaIso;
     const tsMs = tsRef ? new Date(tsRef).getTime() : NaN;
     if (Number.isFinite(tsMs) && tsMs > 0) {
       const diffMs = Math.max(0, Date.now() - tsMs);
       const min = Math.max(1, Math.round(diffMs / 60000));
       const hrs = Math.max(1, Math.round(diffMs / 3600000));
-      if (diffMs <= 3 * 3600000) {
-        const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;
+      const txtEdad = min < 60 ? `${min} min` : `${hrs} h`;
+      if (tieneOrigen && diffMs <= 3 * 3600000) {
         return (
           `📦 **¡Sí, tenemos stock disponible (actualizado hace ${txtEdad})!** Quedan **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
             vehStr || 'vehículo'
-          }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
+          }** ${sufijoEntregaStock}.\n` +
           `👉 Te recomiendo comprarlo ahora directo en el link para asegurar tu unidad antes de que se agote: ${item.urlProductoWoo}`
         );
       }
       if (diffMs <= 12 * 3600000) {
         return (
-          `📦 **Stock disponible — stock según última actualización (hace ${hrs} h), te lo confirmamos al retirar:** figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
+          `📦 **Stock disponible — stock según última actualización (hace ${txtEdad}), te lo confirmamos al retirar:** figuran **${txtStock}** de **${nombreCorto}** (\`${item.skuPublicoFrp}\` — **$${precioIva} IVA inc.**) para tu **${
             vehStr || 'vehículo'
-          }** (retiro en Enrique Olivares 224, La Florida o despacho).\n` +
+          }** ${sufijoEntregaStock}.\n` +
           `👉 Puedes revisarlo y reservarlo en el link: ${item.urlProductoWoo}`
         );
       }

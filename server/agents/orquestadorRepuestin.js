@@ -44,19 +44,25 @@ export {
   fusionarPedidoAdicionalEnCarrito,
 };
 
+export const UMBRAL_FRESCURA_HASTA_3H_MS = 3 * 3600000;
+export const UMBRAL_FRESCURA_HASTA_12H_MS = 12 * 3600000;
+
 /**
- * Calcula la frescura real del stock a partir de la última sincronización exitosa
- * (`ultimaSincronizacionCatalogo` del nodo o `ultimaIngestaAiloo` del ítem):
+ * Calcula la frescura real del stock:
  *  - Ítems de bodega propia / local (`FRP-LOC-*`, `FRP-OWN-*`, `FRP-OLI-*`, `stock_propio`): no heredan
- *    la edad de la sincronización Ailoo; si no traen timestamp de sincronización Ailoo, muestran stock directo de bodega propia.
- *  - Hasta 3 h: `actualizado hace X min` (o `actualizado hace X h`).
- *  - Entre 3 y 12 h: `stock según última actualización (hace X h), te lo confirmamos al retirar`.
- *  - Más de 12 h (o sin timestamp válido en ítem Ailoo): no afirma el stock como seguro (`sujeto a confirmación con nuestro equipo`)
- *    y activa `requiereConfirmacionEquipo = true`.
+ *    la edad de la sincronización Ailoo; muestran stock directo de bodega propia.
+ *  - Ítems de Soluparts (`FRP-SOL-*`, `nodoAilooId === 'soluparts'`): la edad se mide desde
+ *    `ultimaIngestaOrigenAiloo` (a nivel de nodo). Si falta `ultimaIngestaOrigenAiloo`, usa la fecha
+ *    de la copia (`ultimaSincronizacionCatalogo` / `ultimaIngestaAiloo`) y se trata como tramo conservador (`entre_3_y_12h`, o `mas_12h` si supera 12 h).
+ *    Si el reloj del origen está adelantado respecto a `ahoraMs` (diff < 0), la edad se acota a 0 (nunca negativa).
  */
 export function calcularFrescuraStockItem(
   item = {},
-  { ultimaSincronizacionCatalogo = null, ahoraMs = Date.now() } = {}
+  {
+    ultimaIngestaOrigenAiloo = null,
+    ultimaSincronizacionCatalogo = null,
+    ahoraMs = Date.now(),
+  } = {}
 ) {
   const skuUpper = String(item?.skuPublicoFrp || item?.codigo || '').toUpperCase();
   const origenLower = String(item?.origen || item?.origenDatos || '').toLowerCase();
@@ -73,7 +79,8 @@ export function calcularFrescuraStockItem(
   if (
     esBodegaPropiaOLocal &&
     !item?.ultimaIngestaAiloo &&
-    !item?.ultimaSincronizacionCatalogo
+    !item?.ultimaSincronizacionCatalogo &&
+    !item?.ultimaIngestaOrigenAiloo
   ) {
     return {
       tramo: 'bodega_propia_directa',
@@ -87,19 +94,22 @@ export function calcularFrescuraStockItem(
     };
   }
 
-  const tsIso = esItemSoluparts(item)
-    ? ultimaSincronizacionCatalogo ||
-      item?.ultimaSincronizacionCatalogo ||
-      item?.ultimaIngestaAiloo ||
-      item?.updatedAt ||
-      item?.actualizadoEn ||
-      null
-    : item?.ultimaSincronizacionCatalogo ||
-      item?.ultimaIngestaAiloo ||
-      ultimaSincronizacionCatalogo ||
-      null;
+  const tsOrigenIso =
+    ultimaIngestaOrigenAiloo !== undefined && ultimaIngestaOrigenAiloo !== null
+      ? ultimaIngestaOrigenAiloo
+      : item?.ultimaIngestaOrigenAiloo || null;
+  const tsCopiaIso =
+    ultimaSincronizacionCatalogo ||
+    item?.ultimaSincronizacionCatalogo ||
+    item?.ultimaIngestaAiloo ||
+    item?.updatedAt ||
+    item?.actualizadoEn ||
+    null;
 
-  const tsMs = tsIso ? new Date(tsIso).getTime() : NaN;
+  const tieneOrigenExplicito = Boolean(tsOrigenIso && Number.isFinite(new Date(tsOrigenIso).getTime()));
+  const tsEfectivoIso = tieneOrigenExplicito ? tsOrigenIso : tsCopiaIso;
+  const tsMs = tsEfectivoIso ? new Date(tsEfectivoIso).getTime() : NaN;
+
   if (!Number.isFinite(tsMs) || tsMs <= 0) {
     return {
       tramo: 'mas_12h',
@@ -113,6 +123,7 @@ export function calcularFrescuraStockItem(
     };
   }
 
+  // Si el reloj del origen viene adelantado (tsMs > ahoraMs), la edad nunca puede ser negativa (se trunca a 0 ms -> 1 min)
   const diffMs = Math.max(0, ahoraMs - tsMs);
   const edadMinutos = Math.max(1, Math.round(diffMs / 60000));
   const edadHoras = Number((diffMs / 3600000).toFixed(1));
@@ -122,7 +133,11 @@ export function calcularFrescuraStockItem(
       ? `hace ${edadMinutos} min`
       : `hace ${horasRedondeadas} h`;
 
-  if (diffMs <= 3 * 3600000) {
+  // Si falta ultimaIngestaOrigenAiloo en un ítem Soluparts y solo tenemos la fecha de la copia,
+  // tratarlo como tramo conservador (entre_3_y_12h si <= 12 h, o mas_12h si > 12 h).
+  const forzarTramoConservadorSinOrigen = esItemSoluparts(item) && !tieneOrigenExplicito;
+
+  if (!forzarTramoConservadorSinOrigen && diffMs <= UMBRAL_FRESCURA_HASTA_3H_MS) {
     const etiquetaParentesis = `actualizado ${textoTiempo}`;
     return {
       tramo: 'hasta_3h',
@@ -136,15 +151,17 @@ export function calcularFrescuraStockItem(
     };
   }
 
-  if (diffMs <= 12 * 3600000) {
+  if (diffMs <= UMBRAL_FRESCURA_HASTA_12H_MS) {
+    const etiquetaEdadConservadora =
+      edadMinutos < 60 ? `hace ${edadMinutos} min` : `hace ${horasRedondeadas} h`;
     return {
       tramo: 'entre_3_y_12h',
       edadMinutos,
       edadHoras,
       requiereConfirmacionEquipo: false,
-      etiquetaParentesis: `stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar`,
+      etiquetaParentesis: `stock según última actualización (${etiquetaEdadConservadora}), te lo confirmamos al retirar`,
       construirLineaStock({ txtUnidades }) {
-        return `  📦 **Stock disponible — stock según última actualización (hace ${horasRedondeadas} h), te lo confirmamos al retirar:** ${txtUnidades}\n`;
+        return `  📦 **Stock disponible — stock según última actualización (${etiquetaEdadConservadora}), te lo confirmamos al retirar:** ${txtUnidades}\n`;
       },
     };
   }
@@ -180,6 +197,7 @@ export function redactarCotizacionOrquestada({
   esOpcionesPorModeloSinModeloEspecifico = false,
   marcaVehiculo = '',
   motorVehiculo = '',
+  ultimaIngestaOrigenAiloo = null,
   ultimaSincronizacionCatalogo = null,
   ahoraMs = Date.now(),
 }) {
@@ -208,6 +226,7 @@ export function redactarCotizacionOrquestada({
     const txtUnidades =
       stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
     const frescura = calcularFrescuraStockItem(c, {
+      ultimaIngestaOrigenAiloo,
       ultimaSincronizacionCatalogo,
       ahoraMs,
     });

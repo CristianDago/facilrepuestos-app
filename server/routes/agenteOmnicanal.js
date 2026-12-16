@@ -136,6 +136,7 @@ let cacheCatalogoAgente = {
   todasReglas: null,
   palabrasPiezasCatalogo: null,
   ultimaSincronizacionCatalogo: null,
+  ultimaIngestaOrigenAiloo: null,
   expiraEn: 0,
   inicializadoDemo: false,
 };
@@ -213,6 +214,7 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
       todasReglas: cacheCatalogoAgente.todasReglas,
       indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
       ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo,
+      ultimaIngestaOrigenAiloo: cacheCatalogoAgente.ultimaIngestaOrigenAiloo,
     };
   }
   const [conSnap, invSnap, provSnap, nodoSolSnap] = await Promise.all([
@@ -223,10 +225,12 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
   ]);
   const todasReglas = conSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const todosProveedores = (provSnap.docs || []).map((d) => ({ id: d.id, ...d.data() }));
-  const ultimaSincronizacionCatalogo =
-    nodoSolSnap && nodoSolSnap.exists
-      ? nodoSolSnap.data()?.ultimaSincronizacionCatalogo || null
-      : null;
+  const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
+  const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
+  const ultimaIngestaOrigenAiloo =
+    nodoSolData.ultimaIngestaOrigenAiloo ||
+    nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
+    null;
   // Excluir cualquier ítem antiguo de Global (ya que Global es únicamente proveedor de cotización WSP y no de Ailoo/ERP interno)
   const itemsInventario = invSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
@@ -301,9 +305,16 @@ async function obtenerCatalogoEInteligenciaCacheada({ forzar = false } = {}) {
     palabrasPiezasCatalogo,
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo,
+    ultimaIngestaOrigenAiloo,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
-  return { itemsInventario, todasReglas, indiceFitmentFrp, ultimaSincronizacionCatalogo };
+  return {
+    itemsInventario,
+    todasReglas,
+    indiceFitmentFrp,
+    ultimaSincronizacionCatalogo,
+    ultimaIngestaOrigenAiloo,
+  };
 }
 
 /**
@@ -3980,6 +3991,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
     sesion?.ultimaSincronizacionCatalogoOverride !== undefined
       ? sesion.ultimaSincronizacionCatalogoOverride
       : undefined;
+  const ultimaIngestaOrigenEfectiva =
+    sesion?.ultimaIngestaOrigenAilooOverride !== undefined
+      ? sesion.ultimaIngestaOrigenAilooOverride
+      : undefined;
 
   // ─── PASO 1.B: MOTOR DE INTENCIÓN CONTEXTUAL AGENTE 1 (REGLAS + GEMINI 2.5 FLASH) ───
   const analisisNegacionTurno = extraerNegacionesYCorreccionesAgente1(textoCombinado, carritoActual);
@@ -4609,9 +4624,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
     itemsInventario,
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo: ultimaSyncCache,
+    ultimaIngestaOrigenAiloo: ultimaOrigenCache,
   } = await obtenerCatalogoEInteligenciaCacheada();
   const ultimaSincronizacionCatalogo =
     ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
+  const ultimaIngestaOrigenAiloo =
+    ultimaIngestaOrigenEfectiva !== undefined
+      ? ultimaIngestaOrigenEfectiva
+      : ultimaSyncEfectiva !== undefined
+      ? ultimaSyncEfectiva
+      : ultimaOrigenCache || ultimaSyncCache;
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
@@ -5677,6 +5699,8 @@ export async function ejecutarCascadaAgenteOmnicanal({
                 (ultimaSyncEfectiva === undefined ? item.ultimaIngestaAiloo : null) ||
                 null
               : null,
+          ultimaIngestaOrigenAiloo:
+            item.nodoAilooId === 'soluparts' ? ultimaIngestaOrigenAiloo || null : null,
         });
       }
 
@@ -5852,6 +5876,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         esOpcionesPorModeloSinModeloEspecifico,
         marcaVehiculo: vehiculo?.marca || '',
         motorVehiculo: vehiculo?.motor || '',
+        ultimaIngestaOrigenAiloo,
         ultimaSincronizacionCatalogo,
         ahoraMs: ahoraMsEfectivo,
       });
@@ -6076,6 +6101,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
           notaRespuestasPrevias,
           notaAprendida: '',
           comunaCliente: infoEntrega.comunaDetectada?.nombre || sesion.comunaCliente || null,
+          ultimaIngestaOrigenAiloo,
           ultimaSincronizacionCatalogo,
           ahoraMs: ahoraMsEfectivo,
         });
@@ -6211,6 +6237,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
           const txtUnidades =
             stockReal === 1 ? '1 unidad disponible (¡última unidad!)' : `${stockReal} unidades disponibles`;
           const frescura = calcularFrescuraStockItem(c, {
+            ultimaIngestaOrigenAiloo,
             ultimaSincronizacionCatalogo,
             ahoraMs: ahoraMsEfectivo,
           });

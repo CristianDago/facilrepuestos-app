@@ -1,4 +1,64 @@
 import admin from 'firebase-admin';
+import { OAuth2Client } from 'google-auth-library';
+
+export const oidcMensajeClient = new OAuth2Client();
+
+export function obtenerEmailsOidcMensajePermitidos() {
+  const extras = String(process.env.OIDC_MENSAJE_ALLOWED_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return new Set([
+    '982370437184-compute@developer.gserviceaccount.com',
+    ...extras,
+  ]);
+}
+
+export function obtenerAudienciasOidcMensajePermitidas() {
+  const extras = String(process.env.OIDC_MENSAJE_AUDIENCES || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [
+    'https://api.facilrepuestos.cl',
+    'https://facilrepuestos-api-pr2w3ogrsq-tl.a.run.app',
+    'https://facilrepuestos-api-271258776702.southamerica-west1.run.app',
+    'https://facilrepuestos-agente-web-pr2w3ogrsq-tl.a.run.app',
+    'https://asistente.facilrepuestos.cl',
+    ...extras,
+  ];
+}
+
+/**
+ * Lista blanca única y explícita de las 3 combinaciones exactas de (método, ruta)
+ * donde se acepta el token OIDC de la cuenta de servicio de deliverypartes-hub.
+ * Cualquier otra ruta o método con ese token OIDC recibe 401.
+ */
+export const RUTAS_OIDC_DELIVERYPARTES_PERMITIDAS = [
+  {
+    method: 'POST',
+    pattern: /^\/api\/agente-omnicanal\/sesiones\/[^/]+\/mensaje\/?$/,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/agente-omnicanal\/sesiones\/[^/]+\/control-humano\/?$/,
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/woocommerce\/canales-venta\/?$/,
+  },
+];
+
+export function esRutaPermitidaParaOidc(
+  req,
+  rutasPermitidas = RUTAS_OIDC_DELIVERYPARTES_PERMITIDAS
+) {
+  if (!Array.isArray(rutasPermitidas) || rutasPermitidas.length === 0) return false;
+  const fullPath = String(req.originalUrl || `${req.baseUrl || ''}${req.path || ''}`).split('?')[0];
+  return rutasPermitidas.some(
+    (regla) => regla.method === req.method && regla.pattern.test(fullPath)
+  );
+}
 
 // Rol de solo lectura para la integración de DrPartes. Se asigna ÚNICAMENTE como
 // custom claim de Firebase (admin.auth().setCustomUserClaims) y nunca vive en
@@ -286,6 +346,85 @@ export function requireAdmin(req, res, next) {
   }
   next();
 }
+
+/**
+ * Fábrica de middleware genérico que recibe la lista explícita de rutas permitidas para OIDC
+ * y un middleware de respaldo (por defecto `staff` = requireAuth + requireStaff).
+ * Solo evalúa el token OIDC si (req.method, fullPath) está en `rutasPermitidas`;
+ * en cualquier otra ruta delega directamente al middleware Firebase (`requireAuth`), devolviendo 401 ante tokens OIDC.
+ */
+export function crearMiddlewareAuthConOidc(
+  rutasPermitidas = RUTAS_OIDC_DELIVERYPARTES_PERMITIDAS,
+  fallbackMiddleware = null
+) {
+  const ejecutarFallback =
+    typeof fallbackMiddleware === 'function'
+      ? fallbackMiddleware
+      : (req, res, next) => requireAuth(req, res, () => requireStaff(req, res, next));
+
+  return async function middlewareAuthConOidc(req, res, next) {
+    if (!esRutaPermitidaParaOidc(req, rutasPermitidas)) {
+      return ejecutarFallback(req, res, next);
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const bearerToken = authHeader.slice('Bearer '.length).trim();
+      if (bearerToken && !bearerToken.startsWith('dev-token:')) {
+        const verifyOidcFn =
+          process.env.ALLOW_TEST_OVERRIDES === '1' &&
+          typeof req.oidcVerifyIdTokenOverride === 'function'
+            ? req.oidcVerifyIdTokenOverride
+            : (opts) => oidcMensajeClient.verifyIdToken(opts);
+        try {
+          const ticket = await verifyOidcFn({
+            idToken: bearerToken,
+            audience: obtenerAudienciasOidcMensajePermitidas(),
+          });
+          const payload = ticket?.getPayload ? ticket.getPayload() : null;
+          const emailClaim = String(payload?.email || '').trim().toLowerCase();
+          const issClaim = String(payload?.iss || '').trim();
+          const allowedEmails = obtenerEmailsOidcMensajePermitidos();
+          if (
+            payload?.email_verified === true &&
+            (issClaim === 'https://accounts.google.com' || issClaim === 'accounts.google.com') &&
+            allowedEmails.has(emailClaim)
+          ) {
+            req.oidcServiceAccount = emailClaim;
+            req.uid = `oidc:${emailClaim}`;
+            req.user = {
+              uid: req.uid,
+              email: emailClaim,
+              rol: 'admin',
+              nombre: 'Servicio OIDC Autorizado',
+              apellido: '(Deliverypartes)',
+              activo: true,
+              esServicioOidc: true,
+            };
+            return next();
+          }
+          return res.status(403).json({
+            success: false,
+            error: 'Cuenta de servicio OIDC no autorizada',
+          });
+        } catch {
+          // Si no es un token OIDC de Google válido para esta audiencia, continuar a Firebase Auth
+        }
+      }
+    }
+
+    return ejecutarFallback(req, res, next);
+  };
+}
+
+export const requireStaffOrOidcDeliverypartes = crearMiddlewareAuthConOidc(
+  RUTAS_OIDC_DELIVERYPARTES_PERMITIDAS
+);
+export const requireAuthOrOidcDeliverypartes = crearMiddlewareAuthConOidc(
+  RUTAS_OIDC_DELIVERYPARTES_PERMITIDAS,
+  requireAuth
+);
+export const requireStaffOrOidcMensaje = requireStaffOrOidcDeliverypartes;
 
 /**
  * Middleware opcional (no bloquea si no hay token)

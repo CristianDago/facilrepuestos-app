@@ -35,7 +35,13 @@ import mesaWspRouter              from './routes/mesaWsp.js';
 import agenteOmnicanalRouter      from './routes/agenteOmnicanal.js';
 
 import { errorHandler } from './middleware/errorHandler.js';
-import { requireAuth, requireStaff, requireAdmin, chain } from './middleware/auth.js';
+import {
+  requireAuth,
+  requireStaff,
+  requireAdmin,
+  requireStaffOrOidcDeliverypartes,
+  chain,
+} from './middleware/auth.js';
 
 const app  = express();
 const PORT = process.env.PORT || 3001;
@@ -142,7 +148,7 @@ const esWebhookMetaPublico = (req) =>
   (req.method === 'GET' || req.method === 'POST') &&
   (req.path === '/webhook' || req.path === '/webhook/');
 const authAgenteOmnicanalSalvoWebhook = (req, res, next) =>
-  esWebhookMetaPublico(req) ? next() : staff(req, res, next);
+  esWebhookMetaPublico(req) ? next() : requireStaffOrOidcDeliverypartes(req, res, next);
 
 app.use('/api/woocommerce', woocommerceRouter);
 app.use('/api/mantenimiento', mantenimientoRouter);

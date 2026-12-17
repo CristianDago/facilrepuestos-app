@@ -138,13 +138,19 @@ app.use('/api/public', cors({
   allowedHeaders: ['Content-Type', 'X-API-Key'],
 }), apiPublicaRouter);
 
+const esWebhookMetaPublico = (req) =>
+  (req.method === 'GET' || req.method === 'POST') &&
+  (req.path === '/webhook' || req.path === '/webhook/');
+const authAgenteOmnicanalSalvoWebhook = (req, res, next) =>
+  esWebhookMetaPublico(req) ? next() : staff(req, res, next);
+
 app.use('/api/woocommerce', woocommerceRouter);
 app.use('/api/mantenimiento', mantenimientoRouter);
 app.use('/api/pos',           posRouter);
 app.use('/api/escalamientos', escalamientosRouter);
-app.use('/api/mesa-wsp',      mesaWspRouter);
-app.use('/api/agente-omnicanal', agenteOmnicanalRouter);
-app.use('/api/whatsapp',         agenteOmnicanalRouter);
+app.use('/api/mesa-wsp',      staff, mesaWspRouter);
+app.use('/api/agente-omnicanal', authAgenteOmnicanalSalvoWebhook, agenteOmnicanalRouter);
+app.use('/api/whatsapp',         authAgenteOmnicanalSalvoWebhook, agenteOmnicanalRouter);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
 
@@ -164,4 +170,8 @@ if (staticDir) {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => console.log(`✓ Servidor corriendo en http://localhost:${PORT}`));
+if (process.env.SKIP_SERVER_LISTEN !== '1') {
+  app.listen(PORT, () => console.log(`✓ Servidor corriendo en http://localhost:${PORT}`));
+}
+
+export { app, authAgenteOmnicanalSalvoWebhook };

@@ -161,8 +161,8 @@ export async function asegurarUsuariosYTiendasBase() {
   }
 }
 
-// POST /api/usuarios/recuperar-clave — Público: permite restablecer o configurar la clave con el correo (sin bloqueo de validación externa)
-router.post('/recuperar-clave', async (req, res, next) => {
+// POST /api/usuarios/recuperar-clave — Protegido: requiere administrador autenticado
+router.post('/recuperar-clave', requireAuth, requireAdmin, async (req, res, next) => {
   try {
     await asegurarUsuariosYTiendasBase();
     const emailRaw = String(req.body?.email || '').trim().toLowerCase();

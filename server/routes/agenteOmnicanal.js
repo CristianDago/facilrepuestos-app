@@ -31,6 +31,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { Router } from 'express';
 import { db } from '../config/firebase.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -5352,6 +5353,12 @@ router.post('/sesiones/:id/archivar', async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/sesiones', async (req, res, next) => {
   try {
+    if (process.env.ALLOW_TEST_OVERRIDES !== '1') {
+      return res.status(403).json({
+        success: false,
+        error: 'Creación manual de sesiones de prueba deshabilitada en producción',
+      });
+    }
     const {
       canal = 'whatsapp_cliente',
       clienteNombre = 'Cliente WhatsApp FácilRepuestos',
@@ -5612,8 +5619,19 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
       const mensajesBase = Array.isArray(actualizarEstadoSesion?.mensajes)
         ? actualizarEstadoSesion.mensajes
         : sesion.mensajes || [];
+      if (actualizarEstadoSesion && typeof actualizarEstadoSesion === 'object') {
+        const camposIgnorados = Object.keys(actualizarEstadoSesion).filter((k) => k !== 'mensajes');
+        if (camposIgnorados.length > 0) {
+          console.warn(
+            JSON.stringify({
+              evento: 'campos_no_permitidos_actualizar_estado_sesion',
+              sesionId: id,
+              camposIgnorados,
+            })
+          );
+        }
+      }
       const camposEjec = {
-        ...(actualizarEstadoSesion || {}),
         estado: 'activa',
         archivadaEnBandeja: false,
         controlHumanoActivo: pausarIa !== false ? true : Boolean(sesion.controlHumanoActivo),
@@ -5720,6 +5738,12 @@ router.post('/sesiones/:id/mensaje', async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/sesiones/:id/checkout-simulado', async (req, res, next) => {
   try {
+    if (process.env.ALLOW_TEST_OVERRIDES !== '1') {
+      return res.status(403).json({
+        success: false,
+        error: 'Checkout simulado deshabilitado en producción',
+      });
+    }
     const { id } = req.params;
     const {
       accion = 'crear_y_aprobar', // 'crear' | 'aprobar_pago' | 'crear_y_aprobar'
@@ -5836,6 +5860,12 @@ router.post('/sesiones/:id/checkout-simulado', async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────────────────────
 router.post('/sesiones/:id/simular-respuesta-proveedor', async (req, res, next) => {
   try {
+    if (process.env.ALLOW_TEST_OVERRIDES !== '1') {
+      return res.status(403).json({
+        success: false,
+        error: 'Simulación de respuesta de proveedor deshabilitada en producción',
+      });
+    }
     const { id } = req.params;
     const docRef = db.collection(COLECCION_SESIONES_AGENTE).doc(id);
     const snap = await docRef.get();
@@ -6265,13 +6295,12 @@ export async function manejarWebhookGetMeta(req, res) {
   ]);
 
   if (mode === 'subscribe' && token && tokensValidos.has(token)) {
-    console.log(`[Meta-WSP] Webhook verificado exitosamente con token "${token}".`);
+    console.log('[Meta-WSP] Webhook verificado exitosamente.');
     return res.status(200).send(challenge);
   }
   return res.status(403).json({
     success: false,
     error: 'Token de verificación Meta inválido',
-    expectedVerifyToken: cfg.verifyToken,
   });
 }
 
@@ -6291,6 +6320,57 @@ const BUFFERS_MENSAJES_WSP = new Map();
  */
 export async function manejarWebhookPostMeta(req, res) {
   try {
+    const metaAppSecret = String(process.env.META_APP_SECRET || '').trim();
+    if (metaAppSecret) {
+      const sigHeader = String(req.headers['x-hub-signature-256'] || '').trim();
+      const rawBuf = Buffer.isBuffer(req.rawBody)
+        ? req.rawBody
+        : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+      if (!sigHeader.startsWith('sha256=')) {
+        console.warn(
+          JSON.stringify({
+            evento: 'webhook_meta_firma_invalida',
+            motivo: 'header_ausente_o_formato_invalido',
+            path: req.originalUrl || '/webhook',
+          })
+        );
+        return res.status(401).json({
+          success: false,
+          error: 'Firma X-Hub-Signature-256 ausente o inválida',
+        });
+      }
+      const expectedSig =
+        'sha256=' + crypto.createHmac('sha256', metaAppSecret).update(rawBuf).digest('hex');
+      const bufRecibida = Buffer.from(sigHeader, 'utf8');
+      const bufEsperada = Buffer.from(expectedSig, 'utf8');
+      const firmaValida =
+        bufRecibida.length === bufEsperada.length &&
+        crypto.timingSafeEqual(bufRecibida, bufEsperada);
+      if (!firmaValida) {
+        console.warn(
+          JSON.stringify({
+            evento: 'webhook_meta_firma_invalida',
+            motivo: 'hmac_mismatch',
+            path: req.originalUrl || '/webhook',
+          })
+        );
+        return res.status(401).json({
+          success: false,
+          error: 'Firma X-Hub-Signature-256 inválida',
+        });
+      }
+    } else if (process.env.NODE_ENV === 'production') {
+      console.warn(
+        JSON.stringify({
+          evento: 'webhook_meta_sin_app_secret',
+          severidad: 'WARNING',
+          path: req.originalUrl || '/webhook',
+          mensaje:
+            'POST /webhook recibido sin META_APP_SECRET configurado; validación X-Hub-Signature-256 pendiente',
+        })
+      );
+    }
+
     const entries = Array.isArray(req.body?.entry) ? req.body.entry : [];
     if (entries.length === 0) {
       return res.status(200).json({ received: true, ignored: true });
@@ -7295,20 +7375,25 @@ router.get('/config-meta', async (req, res, next) => {
   try {
     const cfg = await obtenerConfigMetaWhatsapp({ forceRefresh: true });
     const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const maskToken = (tok = '') => {
+      const s = String(tok || '').trim();
+      if (!s) return '';
+      if (s.length <= 8) return '***';
+      return `${s.slice(0, 4)}***${s.slice(-3)}`;
+    };
     res.json({
       success: true,
       data: {
         phoneNumberId: cfg.phoneNumberId || '',
         wabaId: cfg.wabaId || '',
-        verifyToken: cfg.verifyToken,
+        tieneVerifyToken: Boolean(cfg.verifyToken),
+        verifyTokenPreview: maskToken(cfg.verifyToken),
         numeroPublico: cfg.numeroPublico,
         nombreAgente: cfg.nombreAgente,
         graphVersion: cfg.graphVersion,
         activo: cfg.activo,
         tieneAccessToken: Boolean(cfg.accessToken),
-        accessTokenPreview: cfg.accessToken
-          ? `${cfg.accessToken.slice(0, 8)}...${cfg.accessToken.slice(-6)}`
-          : '',
+        accessTokenPreview: maskToken(cfg.accessToken),
         webhookUrls: {
           principal: 'https://facilrepuestos-api-pr2w3ogrsq-tl.a.run.app/api/agente-omnicanal/webhook',
           alternativaAgenteWeb:
@@ -7382,15 +7467,23 @@ router.post('/config-meta', async (req, res, next) => {
       }
     }
 
+    const maskTokenPost = (tok = '') => {
+      const s = String(tok || '').trim();
+      if (!s) return '';
+      if (s.length <= 8) return '***';
+      return `${s.slice(0, 4)}***${s.slice(-3)}`;
+    };
     res.json({
       success: true,
       data: {
         phoneNumberId: nuevoDoc.phoneNumberId,
         wabaId: nuevoDoc.wabaId,
-        verifyToken: nuevoDoc.verifyToken,
+        tieneVerifyToken: Boolean(nuevoDoc.verifyToken),
+        verifyTokenPreview: maskTokenPost(nuevoDoc.verifyToken),
         numeroPublico: nuevoDoc.numeroPublico,
         nombreAgente: nuevoDoc.nombreAgente,
         tieneAccessToken: Boolean(nuevoDoc.accessToken),
+        accessTokenPreview: maskTokenPost(nuevoDoc.accessToken),
         verificacionGraph,
         updatedAt: nuevoDoc.updatedAt,
       },

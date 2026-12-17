@@ -94,7 +94,7 @@ export default function GestionUsuariosErp() {
 
   const buildHeaders = async (): Promise<Record<string, string>> => {
     let token = await getToken();
-    if (!token && user) {
+    if (!token && user && import.meta.env.DEV) {
       const b64 = btoa(
         unescape(
           encodeURIComponent(

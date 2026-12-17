@@ -18,17 +18,17 @@ export async function requireAuthOrLector(req, res, next) {
     return res.status(401).json({ success: false, error: 'No autenticado' });
   }
   const token = header.split('Bearer ')[1];
-  if (process.env.NODE_ENV !== 'production' && token.startsWith('dev-token:')) {
+  if (process.env.ALLOW_DEV_TOKEN === '1' && token.startsWith('dev-token:')) {
     return requireAuth(req, res, next);
   }
-  // En desarrollo local sin Firebase Admin configurado (.local-db.json), permitir cualquier token como admin local
-  if (process.env.NODE_ENV !== 'production' && !admin.apps.length) {
+  // En desarrollo local sin Firebase Admin configurado (.local-db.json), solo con ALLOW_DEV_TOKEN === '1'
+  if (process.env.ALLOW_DEV_TOKEN === '1' && !admin.apps.length) {
     req.uid = 'dev-user-admin';
     req.user = {
       uid: 'dev-user-admin',
-      email: 'taller@drmotors.cl',
+      email: 'admin@facilrepuestos.cl',
       rol: 'admin',
-      nombre: 'Taller Dr. Motors',
+      nombre: 'Administrador',
       apellido: '(Local)',
       docId: 'dev-admin-doc',
       activo: true,
@@ -67,18 +67,12 @@ export async function requireAuth(req, res, next) {
 
   const token = header.split('Bearer ')[1];
 
-  // Soporte de acceso rápido en desarrollo local o sesión corporativa admin verificada
-  if (token.startsWith('dev-token:')) {
+  // Soporte de acceso rápido EXCLUSIVO con opt-in explícito ALLOW_DEV_TOKEN === '1' (nunca activo en producción ni por dominio de correo)
+  if (process.env.ALLOW_DEV_TOKEN === '1' && token.startsWith('dev-token:')) {
     try {
       const payloadJson = Buffer.from(token.slice('dev-token:'.length), 'base64').toString('utf8');
       const devUser = JSON.parse(payloadJson);
-      const emailDev = String(devUser.email || '').toLowerCase();
-      const esSesionCorp =
-        devUser.uid === 'admin-facilrepuestos' ||
-        emailDev.endsWith('@facilrepuestos.cl') ||
-        emailDev.endsWith('@facilrepuesto.cl') ||
-        emailDev.endsWith('@11solutions.cl');
-      if (process.env.NODE_ENV !== 'production' || esSesionCorp) {
+      if (devUser && typeof devUser === 'object') {
         const rolBruto = devUser.rol || 'admin';
         const isProv = rolBruto === 'proveedor' || rolBruto === 'erp_admin' || rolBruto === 'erp_usuario';
         const rol = isProv ? 'proveedor' : rolBruto;
@@ -92,10 +86,10 @@ export async function requireAuth(req, res, next) {
         req.uid = devUser.uid || (isProv ? 'dev-user-proveedor' : 'dev-user-admin');
         req.user = {
           uid: req.uid,
-          email: devUser.email || (isProv ? 'olivares@facilrepuestos.cl' : 'taller@drmotors.cl'),
+          email: devUser.email || (isProv ? 'olivares@facilrepuestos.cl' : 'admin@facilrepuestos.cl'),
           rol,
           subRolErp: devUser.subRolErp || (rolBruto === 'erp_usuario' ? 'erp_usuario' : isProv ? 'erp_admin' : undefined),
-          nombre: devUser.nombre || (isProv ? 'Tienda Física Enrique Olivares 224' : 'Taller Dr. Motors'),
+          nombre: devUser.nombre || (isProv ? 'Tienda Física Enrique Olivares 224' : 'Administrador'),
           apellido: devUser.apellido || '',
           docId: provId,
           proveedorId: isProv ? provId : undefined,
@@ -110,14 +104,14 @@ export async function requireAuth(req, res, next) {
     }
   }
 
-  // En desarrollo local sin Firebase Admin configurado (.local-db.json), permitir cualquier token como admin local
-  if (process.env.NODE_ENV !== 'production' && !admin.apps.length) {
+  // En desarrollo local sin Firebase Admin configurado (.local-db.json), solo con ALLOW_DEV_TOKEN === '1'
+  if (process.env.ALLOW_DEV_TOKEN === '1' && !admin.apps.length) {
     req.uid = 'dev-user-admin';
     req.user = {
       uid: 'dev-user-admin',
-      email: 'taller@drmotors.cl',
+      email: 'admin@facilrepuestos.cl',
       rol: 'admin',
-      nombre: 'Taller Dr. Motors',
+      nombre: 'Administrador',
       apellido: '(Local)',
       docId: 'dev-admin-doc',
       activo: true,
@@ -126,7 +120,11 @@ export async function requireAuth(req, res, next) {
   }
 
   try {
-    const decoded = await admin.auth().verifyIdToken(token);
+    const verifyFn =
+      process.env.ALLOW_TEST_OVERRIDES === '1' && typeof req.verifyIdTokenOverride === 'function'
+        ? req.verifyIdTokenOverride
+        : (t) => admin.auth().verifyIdToken(t);
+    const decoded = await verifyFn(token);
 
     // El lector de DrPartes nunca entra por esta puerta: solo puede usar las
     // rutas que lo permiten explícitamente (requireAuthOrLector).
@@ -297,8 +295,8 @@ export async function optionalAuth(req, res, next) {
   if (!header.startsWith('Bearer ')) { return next(); }
 
   const token = header.split('Bearer ')[1];
-  // En desarrollo local sin Firebase Admin configurado (.local-db.json), permitir cualquier token como admin local
-  if (process.env.NODE_ENV !== 'production' && !admin.apps.length) {
+  // En desarrollo local sin Firebase Admin configurado (.local-db.json), solo con ALLOW_DEV_TOKEN === '1'
+  if (process.env.ALLOW_DEV_TOKEN === '1' && !admin.apps.length) {
     req.uid = 'dev-user-admin';
     req.user = {
       uid: 'dev-user-admin',

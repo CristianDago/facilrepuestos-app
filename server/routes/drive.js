@@ -5,7 +5,7 @@ import { Readable } from 'stream';
 import fs            from 'fs';
 import path          from 'path';
 import { fileURLToPath } from 'url';
-import { requireAuth, requireStaff } from '../middleware/auth.js';
+import { requireAuth, requireStaff, requireAdmin } from '../middleware/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN_PATH = path.join(__dirname, '../drive-token.json');
@@ -47,7 +47,7 @@ function getAuthorizedClient() {
 }
 
 // ─── GET /auth/drive — inicia autorización (solo admin) ──
-router.get('/drive', async (req, res) => {
+router.get('/drive', requireAuth, requireAdmin, async (req, res) => {
   const oauth2 = getOAuth2Client();
   const url = oauth2.generateAuthUrl({
     access_type: 'offline',
@@ -89,8 +89,8 @@ router.get('/callback', async (req, res) => {
   }
 });
 
-// ─── GET /auth/drive/status — verificar si está autorizado
-router.get('/drive/status', async (req, res) => {
+// ─── GET /auth/drive/status — verificar si está autorizado (solo staff/admin)
+router.get('/drive/status', requireAuth, requireStaff, async (req, res) => {
   const autorizado = fs.existsSync(TOKEN_PATH);
   res.json({ success: true, autorizado });
 });

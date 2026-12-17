@@ -171,7 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         const perfil = await fetchPerfil(fbUser);
         setUser(perfil || getInitialDevUser());
-      } else {
+      } else if (import.meta.env.DEV) {
         const stored = localStorage.getItem('facilrepuestos_dev_user');
         if (stored) {
           try {
@@ -179,7 +179,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } catch {
             setUser(null);
           }
-        } else if (import.meta.env.DEV && sessionStorage.getItem('facilrepuestos_dev_logout') !== 'true') {
+        } else if (sessionStorage.getItem('facilrepuestos_dev_logout') !== 'true') {
           const defaultDevUser: AuthUser = {
             uid: 'dev-user-001',
             email: 'taller@drmotors.cl',
@@ -192,6 +192,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           setUser(null);
         }
+      } else {
+        localStorage.removeItem('facilrepuestos_dev_user');
+        setUser(null);
       }
       setLoading(false);
     });
@@ -216,84 +219,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           await signInWithEmailAndPassword(auth, altEmail, password);
           return;
         } catch {
-          // continuar a auto-provisión corporativa si aplica
-        }
-      }
-
-      if (
-        (cleanEmail === 'admin@facilrepuestos.cl' ||
-          cleanEmail === 'admin@facilrepuesto.cl' ||
-          cleanEmail.endsWith('@facilrepuestos.cl') ||
-          cleanEmail.endsWith('@facilrepuesto.cl') ||
-          cleanEmail.endsWith('@11solutions.cl')) &&
-        password.length >= 6
-      ) {
-        try {
-          const apiBase = resolveApiBaseUrl();
-          const controller = new AbortController();
-          const tId = setTimeout(() => controller.abort(), 5500);
-          const resp = await fetch(`${apiBase}/api/usuarios/recuperar-clave`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: cleanEmail, nuevaPassword: password }),
-            signal: controller.signal,
-          });
-          clearTimeout(tId);
-          if (resp.ok) {
-            await signInWithEmailAndPassword(auth, cleanEmail, password);
-            return;
-          }
-        } catch {
-          // continuar al respaldo de sesión corporativa
-        }
-
-        const claveGuardada = localStorage.getItem(`facilrepuestos_clave_${cleanEmail}`);
-        const esOlivares =
-          cleanEmail.startsWith('olivares@') ||
-          cleanEmail.startsWith('enriqueolivares@') ||
-          cleanEmail.startsWith('mostrador.olivares@') ||
-          cleanEmail.startsWith('tienda@');
-        const esVisualizador =
-          cleanEmail.startsWith('visualizador@') || cleanEmail.startsWith('lector@');
-        if (
-          claveGuardada === password ||
-          cleanEmail === 'admin@facilrepuestos.cl' ||
-          cleanEmail === 'admin@facilrepuesto.cl' ||
-          esOlivares ||
-          esVisualizador
-        ) {
-          const sessionUser: AuthUser = esOlivares
-            ? {
-                uid: 'olivares-facilrepuestos',
-                email: cleanEmail,
-                rol: 'proveedor',
-                subRolErp: cleanEmail.startsWith('mostrador.') ? 'erp_usuario' : 'erp_admin',
-                proveedorId: 'tienda-olivares-224',
-                proveedorNombre: 'Tienda Física Enrique Olivares 224 (La Florida)',
-                esTiendaPropia: true,
-                nombre: 'Tienda Física Enrique Olivares 224',
-                apellido: '',
-              }
-            : esVisualizador
-            ? {
-                uid: 'visualizador-facilrepuestos',
-                email: cleanEmail,
-                rol: 'visualizador',
-                nombre: 'Visualizador',
-                apellido: 'Sistema Completo',
-              }
-            : {
-                uid: 'admin-facilrepuestos',
-                email: 'admin@facilrepuestos.cl',
-                rol: 'admin',
-                nombre: 'Administrador',
-                apellido: 'FácilRepuestos',
-              };
-          sessionStorage.removeItem('facilrepuestos_dev_logout');
-          localStorage.setItem('facilrepuestos_dev_user', JSON.stringify(sessionUser));
-          setUser(sessionUser);
-          setLoading(false);
-          return;
+          // lanzar error real de Firebase Auth
         }
       }
       throw firstErr;

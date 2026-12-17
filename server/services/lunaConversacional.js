@@ -276,10 +276,12 @@ export function calcularMinutosInactividadSesion(sesion = {}) {
   const mensajes = Array.isArray(sesion.mensajes) ? sesion.mensajes : [];
   if (mensajes.length === 0) return 0;
 
-  const ahoraMs =
-    Number(sesion.ahoraReferenciaMs) ||
-    (sesion.ahoraReferenciaIso ? Date.parse(sesion.ahoraReferenciaIso) : 0) ||
-    Date.now();
+  const permitirOverridesPrueba = process.env.ALLOW_TEST_OVERRIDES === '1';
+  const ahoraMs = permitirOverridesPrueba
+    ? Number(sesion.ahoraReferenciaMs) ||
+      (sesion.ahoraReferenciaIso ? Date.parse(sesion.ahoraReferenciaIso) : 0) ||
+      Date.now()
+    : Date.now();
   for (let i = mensajes.length - 1; i >= 0; i--) {
     const m = mensajes[i];
     if (m?.autor === 'cliente' || m?.rol === 'cliente') continue;

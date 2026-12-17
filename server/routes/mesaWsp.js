@@ -1711,10 +1711,13 @@ router.get('/datos-facturacion', requireAuth, (_req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WEBHOOK OFICIAL META WHATSAPP CLOUD API (GET verificación + POST mensajes entrantes)
-// Unificado con manejarWebhookPostMeta (soporta texto, audio, imagen, sin stock y resumen formal IA)
+// WEBHOOK LEGADO DESHABILITADO (403): el webhook oficial de Meta entra por /api/agente-omnicanal/webhook
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/webhook', manejarWebhookGetMeta);
-router.post('/webhook', manejarWebhookPostMeta);
+router.all('/webhook', (_req, res) => {
+  return res.status(403).json({
+    success: false,
+    error: 'Webhook /api/mesa-wsp/webhook deshabilitado. Usar /api/agente-omnicanal/webhook.',
+  });
+});
 
 export default router;

@@ -4,7 +4,7 @@ import { resolveApiBaseUrl } from '../contexts/AuthContext';
 const API_ORIGIN = resolveApiBaseUrl().replace(/\/+$/, '');
 const BASE_URL = `${API_ORIGIN}/api`;
 
-// Obtiene el token del usuario autenticado (prioriza sesión real de Firebase; usa dev-token solo si no hay sesión Firebase en DEV)
+// Obtiene el token del usuario autenticado (en producción usa exclusivamente el Firebase ID token real)
 async function getAuthHeaders(): Promise<Record<string, string>> {
   try {
     const auth = getAuth();
@@ -13,8 +13,8 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
       const token = await user.getIdToken();
       return { Authorization: `Bearer ${token}` };
     }
-    const storedAdmin = localStorage.getItem('facilrepuestos_dev_user');
-    if (storedAdmin || import.meta.env.DEV) {
+    if (import.meta.env.DEV) {
+      const storedAdmin = localStorage.getItem('facilrepuestos_dev_user');
       const devStored =
         storedAdmin ||
         JSON.stringify({

@@ -256,7 +256,6 @@ router.get('/buscador-inteligente', async (req, res, next) => {
             modelo: String(v.modelo || '').toUpperCase(),
             anio: Number(v.anio || v.año || 0) || null,
             motor: String(v.motor || v.version || ''),
-            vin: String(v.vin || v.chasis || ''),
           };
         }
       } catch {

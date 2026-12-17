@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../config/firebase.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import {
+  requireAuth,
+  requireAdmin,
+  requireAuthOrOidcDeliverypartes,
+} from '../middleware/auth.js';
 import {
   sincronizarInventarioConWooCommerce,
   obtenerEstadoColaWooCommerce,
@@ -62,7 +66,7 @@ router.get('/status', requireAuth, async (req, res, next) => {
 //   2) Canal Repuestín WhatsApp (+56 9 2110 9851 — carros y pedidos asistidos por WhatsApp)
 //   3) Canal POS Sucursal Enrique Olivares 224 (Mesón / Bodega La Florida)
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/canales-venta', requireAuth, async (req, res, next) => {
+router.get('/canales-venta', requireAuthOrOidcDeliverypartes, async (req, res, next) => {
   try {
     const [
       wooLiveRes,

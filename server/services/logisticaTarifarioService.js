@@ -890,6 +890,14 @@ function calcularPromesaRetiroYDespacho({
     return `**${base}**${sku}`;
   };
 
+  let promesaDespachoSantiagoCorta = enVentanaDeliveryHoy
+    ? "Delivery Express en 2 horas a todo Santiago (Lunes a Viernes 09:00 a 18:00 hrs)"
+    : "Despacho al día hábil siguiente a primera hora (compras después de las 16:00 hrs se despachan al día siguiente; horario Delivery 2 hrs: Lunes a Viernes 09:00 a 18:00 hrs)";
+
+  let promesaDespachoSantiagoDetallada = enVentanaDeliveryHoy
+    ? `Contamos con Delivery Express en 2 horas para todo Santiago (operamos de Lunes a Viernes de 09:00 a 18:00 hrs; las compras después de las 16:00 hrs se despachan al día siguiente).`
+    : `Ofrecemos Delivery en 2 horas para todo Santiago de Lunes a Viernes entre 09:00 y 18:00 hrs. Como son las ${horaStr} hrs (después del corte de las 16:00 hrs o fuera de jornada L-V), tu compra queda programada para despacho a primera hora del día hábil siguiente.`;
+
   if (
     itemsSoloTrasladoCentro.length > 0 &&
     itemsEnSantiagoOPropio.length === 0 &&
@@ -899,7 +907,9 @@ function calcularPromesaRetiroYDespacho({
     tipoOrigenConsolidado = "bodega_centro_traslado";
     const txtDias = `${diasTrasladoCalc} ${diasTrasladoCalc === 1 ? "día hábil" : "días hábiles"}`;
     promesaRetiroCorta = `El retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra`;
-    promesaRetiroDetallada = `Para este repuesto, el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra; o bien te calculamos despacho a domicilio según dimensión en Santiago y todo Chile.`;
+    promesaRetiroDetallada = `Para este repuesto, el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra; y si eliges despacho a domicilio, el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha.`;
+    promesaDespachoSantiagoCorta = `el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha`;
+    promesaDespachoSantiagoDetallada = `Para este repuesto, el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha a domicilio.`;
   } else if (
     itemsSoloTrasladoCentro.length > 0 &&
     itemsEnSantiagoOPropio.length > 0 &&
@@ -915,7 +925,9 @@ function calcularPromesaRetiroYDespacho({
         ? "retiro hoy desde las 15:30 hrs comprando antes de las 11:30 hrs (o desde las 15:30 hrs del siguiente día hábil)"
         : "retiro desde las 15:30 hrs del siguiente día hábil (compras antes de las 11:30 hrs se retiran el mismo día desde las 15:30 hrs)";
     promesaRetiroCorta = `Para ${nombresTraslado}, el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra; mientras que para ${nombresStgo} tienes ${reglaStgoTxt}`;
-    promesaRetiroDetallada = `${promesaRetiroCorta}; o bien te calculamos despacho a domicilio según dimensión en Santiago y todo Chile.`;
+    promesaDespachoSantiagoCorta = `para ${nombresTraslado}, el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha; para ${nombresStgo}, despacho estándar en 24 a 48 hrs hábiles`;
+    promesaDespachoSantiagoDetallada = `Para ${nombresTraslado}, el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha; mientras que para ${nombresStgo} aplica despacho estándar en 24 a 48 hrs hábiles.`;
+    promesaRetiroDetallada = `${promesaRetiroCorta}. En despacho a domicilio: ${promesaDespachoSantiagoCorta}.`;
   } else if (tieneSoluparts) {
     tipoOrigenConsolidado = "soluparts";
     if (esLunesAViernes && antesDeLas1130) {
@@ -948,15 +960,6 @@ function calcularPromesaRetiroYDespacho({
     promesaRetiroDetallada =
       "En Enrique Olivares 224, La Florida tenemos: (1) Stock propio en tienda con retiro y pago inmediato; (2) Línea Bodega Central: comprando en nuestro portal antes de las 11:30 hrs puedes retirar el mismo día desde las 15:30 hrs (3:30 PM), y si compras después de las 11:30 hrs pasa para retiro desde las 15:30 hrs del día siguiente; (3) O bien calculamos y entregamos cotización de despacho según dimensión en Santiago y todo Chile.";
   }
-
-  // Regla de Despacho Delivery a todo Santiago (2 horas entre 09:00 y 18:00 L-V; corte 16:00 hrs)
-  const promesaDespachoSantiagoCorta = enVentanaDeliveryHoy
-    ? "Delivery Express en 2 horas a todo Santiago (Lunes a Viernes 09:00 a 18:00 hrs)"
-    : "Despacho al día hábil siguiente a primera hora (compras después de las 16:00 hrs se despachan al día siguiente; horario Delivery 2 hrs: Lunes a Viernes 09:00 a 18:00 hrs)";
-
-  const promesaDespachoSantiagoDetallada = enVentanaDeliveryHoy
-    ? `Contamos con Delivery Express en 2 horas para todo Santiago (operamos de Lunes a Viernes de 09:00 a 18:00 hrs; las compras después de las 16:00 hrs se despachan al día siguiente).`
-    : `Ofrecemos Delivery en 2 horas para todo Santiago de Lunes a Viernes entre 09:00 y 18:00 hrs. Como son las ${horaStr} hrs (después del corte de las 16:00 hrs o fuera de jornada L-V), tu compra queda programada para despacho a primera hora del día hábil siguiente.`;
 
   const resumenReglasCliente =
     `📍 **Reglas de Retiro en Enrique Olivares 224, La Florida y Despacho en Santiago y Chile:**\n` +
@@ -994,10 +997,11 @@ function cotizarDespachoAnticipado({
   itemsCarrito = [],
   nodosActivos = NODOS_DESPACHO_DEFAULT,
   modalidad = "Despacho a domicilio",
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 } = {}) {
   const esRetiro = /retiro/i.test(String(modalidad || ""));
   const volumetria = calcularVolumetriaCarrito(itemsCarrito);
-  const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito });
+  const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito, mapTraslado });
   const nodoPrincipal =
     (Array.isArray(nodosActivos) && nodosActivos.find((n) => n.esPrincipal)) ||
     NODOS_DESPACHO_DEFAULT[0];
@@ -1086,7 +1090,12 @@ function cotizarDespachoAnticipado({
     nombreZona: defMacrozona.nombre,
     comunaDetectada: destino.ciudadORegionDetectada,
     tituloTarifa: `Envío Prepagado a Regiones — ${defMacrozona.nombre} (Talla ${talla})`,
-    tiempoEstimado: defMacrozona.tiempoEstimado,
+    tiempoEstimado:
+      promesaSla.tipoOrigenConsolidado === "bodega_centro_traslado" ||
+      promesaSla.tipoOrigenConsolidado === "mixto_santiago_y_traslado"
+        ? promesaSla.promesaDespachoSantiagoCorta
+        : defMacrozona.tiempoEstimado,
+    promesaSla,
     medioTransporte: defMacrozona.courierReferencia,
     nodoOrigen: destino.nodoOrigen,
     volumetria,

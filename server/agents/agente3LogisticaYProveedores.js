@@ -116,6 +116,7 @@ export function evaluarLogisticaYDespachoAgente3({
     direccionOComuna: comunaCliente || 'Santiago',
     itemsCarrito: listaParaDespacho,
     modalidad: 'Despacho a domicilio',
+    mapTraslado,
   });
   const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito: lista, mapTraslado });
 

@@ -73,9 +73,9 @@ export function construirNotaPlazoRetiroTraslado({
 
   const txtDias = `${dias} ${dias === 1 ? 'día hábil' : 'días hábiles'}`;
   if (itemsEnSantiago.length === 0) {
-    return `\n\n📍 **Plazo de retiro en tienda:** Para ${
+    return `\n\n📍 **Plazo de retiro y despacho:** Para ${
       itemsSoloTraslado.length === 1 ? 'este repuesto' : 'estos repuestos'
-    }, **el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra** (o puedes elegir **despacho a domicilio** directo en la página).`;
+    }, **el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra**; si eliges **despacho a domicilio**, **el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha**.`;
   }
 
   const etiquetaItem = (it) =>
@@ -83,10 +83,9 @@ export function construirNotaPlazoRetiroTraslado({
   const listaTrasladoTxt = itemsSoloTraslado.map(etiquetaItem).join(', ');
   const listaSantiagoTxt = itemsEnSantiago.map(etiquetaItem).join(', ');
   return (
-    `\n\n📍 **Plazos de retiro en nuestra sucursal de La Florida (Enrique Olivares 224):**\n` +
-    `• Para ${listaTrasladoTxt}: **el retiro en nuestra sucursal de La Florida toma aproximadamente ${txtDias} desde tu compra**.\n` +
-    `• Para ${listaSantiagoTxt}: **retiro el mismo día desde las 15:30 hrs comprando antes de las 11:30 hrs** (o desde las 15:30 hrs del siguiente día hábil).\n` +
-    `_(También puedes elegir **despacho a domicilio** directo en la página)_`
+    `\n\n📍 **Plazos de retiro y despacho según producto:**\n` +
+    `• Para ${listaTrasladoTxt}: **el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra**, y si eliges **despacho a domicilio**, **el repuesto llega a Santiago en aproximadamente ${txtDias} desde tu compra y luego se despacha**.\n` +
+    `• Para ${listaSantiagoTxt}: **retiro en nuestra sucursal de La Florida (Enrique Olivares 224) el mismo día desde las 15:30 hrs comprando antes de las 11:30 hrs** (o desde las 15:30 hrs del siguiente día hábil), o **despacho a domicilio en 24 a 48 hrs hábiles**.`
   );
 }
 

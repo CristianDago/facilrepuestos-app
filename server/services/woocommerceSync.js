@@ -1826,7 +1826,15 @@ export function obtenerUrlBaseTiendaWoo() {
 export function construirLinksCarroWooCommerce(items = []) {
   const baseUrl = obtenerUrlBaseTiendaWoo();
   const lista = Array.isArray(items) ? items : [];
-  const conWooId = lista.filter((it) => Number(it?.wooProductId) > 0);
+  const resolverWooIdItem = (it) => {
+    const directo = Number(it?.wooProductId);
+    if (Number.isFinite(directo) && directo > 0) return directo;
+    const matchP = String(it?.urlProductoWoo || '').match(/[?&]p=(\d+)\b/);
+    return matchP ? Number(matchP[1]) || null : null;
+  };
+  const conWooId = lista
+    .map((it) => ({ item: it, wooId: resolverWooIdItem(it) }))
+    .filter((x) => x.wooId > 0);
 
   if (conWooId.length === 0) {
     const primerSku = lista[0]?.skuPublicoFrp || lista[0]?.codigo || '';
@@ -1836,7 +1844,7 @@ export function construirLinksCarroWooCommerce(items = []) {
     return {
       tieneWooIds: false,
       urlCarroPrincipal: urlBusqueda,
-      urlCarroUnificado: urlBusqueda,
+      urlCarroUnificado: lista.length === 1 ? urlBusqueda : null,
       urlCheckoutDirecto: `${baseUrl}/finalizar-compra/`,
       enlacesPorItem: lista.map((it) => ({
         skuPublicoFrp: it.skuPublicoFrp || it.codigo || '',
@@ -1848,7 +1856,7 @@ export function construirLinksCarroWooCommerce(items = []) {
   }
 
   const enlacesPorItem = lista.map((it) => {
-    const wid = Number(it?.wooProductId) || null;
+    const wid = resolverWooIdItem(it);
     const qty = Math.max(1, Number(it?.cantidad || 1));
     return {
       skuPublicoFrp: it.skuPublicoFrp || it.codigo || '',
@@ -1860,13 +1868,12 @@ export function construirLinksCarroWooCommerce(items = []) {
   });
 
   const primero = conWooId[0];
-  const qtyPrimero = Math.max(1, Number(primero.cantidad || 1));
-  const idsUnificados = conWooId.map((it) => Number(it.wooProductId)).join(',');
-  const urlCarroPrincipal = `${baseUrl}/?add-to-cart=${Number(primero.wooProductId)}&quantity=${qtyPrimero}`;
+  const qtyPrimero = Math.max(1, Number(primero.item?.cantidad || 1));
+  const urlCarroPrincipal = `${baseUrl}/?add-to-cart=${Number(primero.wooId)}&quantity=${qtyPrimero}`;
+  // En WooCommerce estándar (WC_Form_Handler::add_to_cart_action), ?add-to-cart= exige is_numeric()
+  // y rechaza IDs separados por coma (?add-to-cart=ID1,ID2 agrega 0 productos), ni debe mostrarse el link de 1 solo producto como "carro unificado".
   const urlCarroUnificado =
-    conWooId.length > 1
-      ? `${baseUrl}/?add-to-cart=${idsUnificados}`
-      : urlCarroPrincipal;
+    lista.length === 1 && conWooId.length === 1 ? urlCarroPrincipal : null;
 
   return {
     tieneWooIds: true,

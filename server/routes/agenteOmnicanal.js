@@ -3666,18 +3666,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
     const ultItem = carritoActual[carritoActual.length - 1];
     const nombreLimpioUlt = formatearNombreProductoParaVehiculoCliente(ultItem?.nombre);
 
-    const cotizacionRef = cotizarDespachoAnticipado({
-      direccionOComuna: nombreComuna,
-      itemsCarrito: itemsNoBateriaEntrega.length > 0 ? itemsNoBateriaEntrega : carritoActual,
-      nodosActivos: nodosDespachoActivos,
-      modalidad: 'Despacho a domicilio',
-    });
     const mapTrasladoEntrega =
       process.env.ALLOW_TEST_OVERRIDES === '1' && sesion?.mapTrasladoOverride !== undefined
         ? sesion.mapTrasladoOverride
         : cacheCatalogoAgente.mapTrasladoNodo !== undefined
           ? cacheCatalogoAgente.mapTrasladoNodo
           : TABLA_MAP_TRASLADO_OFICIAL;
+    const cotizacionRef = cotizarDespachoAnticipado({
+      direccionOComuna: nombreComuna,
+      itemsCarrito: itemsNoBateriaEntrega.length > 0 ? itemsNoBateriaEntrega : carritoActual,
+      nodosActivos: nodosDespachoActivos,
+      modalidad: 'Despacho a domicilio',
+      mapTraslado: mapTrasladoEntrega,
+    });
     const promesaEntrega = calcularPromesaRetiroYDespacho({
       itemsCarrito: carritoActual,
       mapTraslado: mapTrasladoEntrega,
@@ -3736,10 +3737,22 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `🚚 **Valor referencial de envío a ${nombreComuna} (resto del pedido):** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'}).\n` +
         `• **Productos despachables:** $${totalSinBateriaIva.toLocaleString('es-CL')} IVA inc. → **Total estimado con envío:** **~$${(totalSinBateriaIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**`;
     } else {
+      const esTrasladoCentroOMixto =
+        promesaEntrega.tipoOrigenConsolidado === 'bodega_centro_traslado' ||
+        promesaEntrega.tipoOrigenConsolidado === 'mixto_santiago_y_traslado';
+      const sufijoTiempoEntrega = esTrasladoCentroOMixto
+        ? `(${cotizacionRef.tiempoEstimado})`
+        : `(${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express)`;
+      const etiquetaRepuestosCarrito =
+        carritoActual.length > 1
+          ? carritoActual
+              .map((it) => `${formatearNombreProductoParaVehiculoCliente(it.nombre)} [${it.skuPublicoFrp}]`)
+              .join(' + ')
+          : nombreLimpioUlt;
       respuestaTexto =
-        `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} (${cotizacionRef.tiempoEstimado || '1 a 2 días hábiles'} vía Starken / Blue Express).\n` +
-        `• **Repuesto (${nombreLimpioUlt}):** $${totalIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**\n` +
-        `👉 Al comprar directamente en el link de la página se calculará tu despacho exacto y fecha de entrega: ${ultItem?.urlProductoWoo}`;
+        `🚚 **Valor referencial de envío a ${nombreComuna}:** **~$${costoEnvioRef.toLocaleString('es-CL')} IVA inc.**${rangoRefTxt} ${sufijoTiempoEntrega}.\n` +
+        `• **Repuesto (${etiquetaRepuestosCarrito}):** $${totalIva.toLocaleString('es-CL')} IVA inc. → **Total estimado referencial con envío:** **~$${(totalIva + costoEnvioRef).toLocaleString('es-CL')} IVA inc.**\n` +
+        `👉 Al comprar directamente en el link de la página se calculará tu despacho exacto: ${ultItem?.urlProductoWoo}`;
     }
     if (bloquesComplementariosAgente1.length > 0) {
       respuestaTexto = `${bloquesComplementariosAgente1.join('\n\n')}\n\n${respuestaTexto}`;
@@ -4557,19 +4570,32 @@ export async function ejecutarCascadaAgenteOmnicanal({
               itemsCarrito: baseItemsEnvio,
               nodosActivos: nodosDespachoActivos,
               modalidad: 'Despacho a domicilio',
+              mapTraslado: mapTrasladoCons,
             });
             const costoEnv = Number(cotRef.costoDespachoConIva || 0);
             hechoBase =
               `El valor cotizado (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**) corresponde solo al repuesto; **el envío se calcula aparte** según la comuna o región.\n` +
               `• **Envío a ${sesion.comunaCliente}:** **$${costoEnv.toLocaleString('es-CL')} IVA inc.** (${cotRef.tiempoEstimado || '24 a 48 hrs'}) → **Total con envío:** **$${(totalRepuestosIva + costoEnv).toLocaleString('es-CL')} IVA inc.**\n` +
-              `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío**.${notaBatAparte}\n` +
+              `• **Retiro en tienda (Enrique Olivares 224, La Florida):** **$0 costo de envío** (${prom.textoRetiroCarrito}).${notaBatAparte}\n` +
               (ultItemEnv?.urlProductoWoo ? `👉 Comprar directo aquí: ${ultItemEnv.urlProductoWoo}` : '');
           } else {
+            const esTrasladoCentroOMixtoCons =
+              prom.tipoOrigenConsolidado === 'bodega_centro_traslado' ||
+              prom.tipoOrigenConsolidado === 'mixto_santiago_y_traslado';
+            const sufijoPlazoRm = esTrasladoCentroOMixtoCons
+              ? `(${prom.promesaDespachoSantiagoCorta})`
+              : '(24 a 48 hrs hábiles)';
+            const sufijoPlazoCentro = esTrasladoCentroOMixtoCons
+              ? `(${prom.promesaDespachoSantiagoCorta})`
+              : '(1 a 2 días hábiles)';
+            const sufijoPlazoSurNorte = esTrasladoCentroOMixtoCons
+              ? `(${prom.promesaDespachoSantiagoCorta})`
+              : '(2 a 4 días hábiles)';
             hechoBase =
-              `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**):${notaBatAparte}\n` +
-              `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** (24 a 48 hrs hábiles)\n` +
-              `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** (1 a 2 días hábiles)\n` +
-              `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** (2 a 4 días hábiles)\n\n` +
+              `El valor cotizado${totalRepuestosIva > 0 ? ` (**$${totalRepuestosIva.toLocaleString('es-CL')} IVA inc.**)` : ''} corresponde solo al repuesto; **el envío no va incluido** y se calcula aparte según tu comuna o ciudad (o tiene **$0 costo** si eliges retiro en nuestra tienda de **Enrique Olivares 224, La Florida**: ${prom.textoRetiroCarrito}):${notaBatAparte}\n` +
+              `• **Santiago (RM):** valor referencial **$3.990 a $6.990 IVA inc.** ${sufijoPlazoRm}\n` +
+              `• **Zona Centro (V, VI, VII, IV Región):** valor referencial **~$4.990 a $7.990 IVA inc.** ${sufijoPlazoCentro}\n` +
+              `• **Zona Sur y Norte:** valor referencial **~$5.990 a $10.490 IVA inc.** ${sufijoPlazoSurNorte}\n\n` +
               `¿A qué **comuna o ciudad** necesitas el despacho para darte el valor referencial exacto de tu envío ahora mismo?`;
           }
         } else if (preguntaPorEnvio) {
@@ -4579,6 +4605,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
               itemsCarrito: baseItemsEnvio,
               nodosActivos: nodosDespachoActivos,
               modalidad: 'Despacho a domicilio',
+              mapTraslado: mapTrasladoCons,
             });
             const costoEnv = Number(cotRef.costoDespachoConIva || 0);
             const rangoTxt = cotRef.rangoReferencialTexto
@@ -4601,24 +4628,39 @@ export async function ejecutarCascadaAgenteOmnicanal({
               itemsCarrito: baseItemsEnvio,
               nodosActivos: nodosDespachoActivos,
               modalidad: 'Despacho a domicilio',
+              mapTraslado: mapTrasladoCons,
             });
             const cotCentroRef = cotizarDespachoAnticipado({
               direccionOComuna: 'Valparaíso (V Región)',
               itemsCarrito: baseItemsEnvio,
               nodosActivos: nodosDespachoActivos,
               modalidad: 'Despacho a domicilio',
+              mapTraslado: mapTrasladoCons,
             });
             const cotRegRef = cotizarDespachoAnticipado({
               direccionOComuna: 'Concepción (VIII Región)',
               itemsCarrito: baseItemsEnvio,
               nodosActivos: nodosDespachoActivos,
               modalidad: 'Despacho a domicilio',
+              mapTraslado: mapTrasladoCons,
             });
+            const esTrasladoCentroOMixtoEnv =
+              prom.tipoOrigenConsolidado === 'bodega_centro_traslado' ||
+              prom.tipoOrigenConsolidado === 'mixto_santiago_y_traslado';
+            const plazoRmTxt = esTrasladoCentroOMixtoEnv
+              ? prom.promesaDespachoSantiagoCorta
+              : '24 a 48 hrs hábiles';
+            const plazoCentroTxt = esTrasladoCentroOMixtoEnv
+              ? prom.promesaDespachoSantiagoCorta
+              : '1 a 2 días hábiles vía Starken / Blue Express';
+            const plazoRegTxt = esTrasladoCentroOMixtoEnv
+              ? prom.promesaDespachoSantiagoCorta
+              : '2 a 4 días hábiles';
             hechoBase =
               `🚚 **Tiempos y valores referenciales de envío / despacho:**\n` +
-              `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · 24 a 48 hrs hábiles).\n` +
-              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña del Mar, Valparaíso, Curicó, Talca, Coquimbo):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · 1 a 2 días hábiles vía Starken / Blue Express).\n` +
-              `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · 2 a 4 días hábiles).\n` +
+              `• **Santiago (RM):** **~$${Number(cotRmRef.costoDespachoConIva || 3990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRmRef.rangoReferencialTexto || '$3.990 a $5.990 IVA inc.'}** · ${plazoRmTxt}).\n` +
+              `• **Zona Centro (V, VI, VII y IV Región — ej. Viña del Mar, Valparaíso, Curicó, Talca, Coquimbo):** **~$${Number(cotCentroRef.costoDespachoConIva || 4990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotCentroRef.rangoReferencialTexto || '$4.990 a $7.990 IVA inc.'}** · ${plazoCentroTxt}).\n` +
+              `• **Zona Sur y Norte (Concepción, Temuco, Pto. Montt, Antofagasta, Iquique):** **~$${Number(cotRegRef.costoDespachoConIva || 5990).toLocaleString('es-CL')} IVA inc.** (rango referencial **${cotRegRef.rangoReferencialTexto || '$5.990 a $10.490 IVA inc.'}** · ${plazoRegTxt}).\n` +
               (carritoActual.length > 0
                 ? `• **Retiro sin costo en La Florida (Enrique Olivares 224):** ${prom.textoRetiroCarrito}.${notaBatAparte}\n\n`
                 : '\n') +
@@ -5569,14 +5611,19 @@ export async function ejecutarCascadaAgenteOmnicanal({
 
         // Si map_traslado no tiene dato o no se puede calcular N (puedeUsarStockTrasladoCentro === false),
         // no prometer plazo: los ítems con stock solo en bodega centro se tratan como sin stock (0) y van a mesa de proveedores.
-        const stockRancaguaEfectivo = puedeUsarStockTrasladoCentro
-          ? Number(item.stockRancagua || 0)
-          : 0;
+        // Además (Punto 3): una batería sin stock en Santiago se trata como sin stock inmediato y va a la mesa de proveedores, aunque tenga stock en Rancagua.
+        const esBateriaItemEval = esItemBateriaAutomotriz(item);
+        const stockRancaguaEfectivo =
+          !esBateriaItemEval && puedeUsarStockTrasladoCentro
+            ? Number(item.stockRancagua || 0)
+            : 0;
         const stockSinSerena =
           item.nodoAilooId === 'soluparts' &&
           (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
             ? Math.max(0, Number(item.stockSantiago || 0) + stockRancaguaEfectivo)
-            : Number(item.stock || 0);
+            : esBateriaItemEval && item.stockSantiago !== undefined
+              ? Math.max(0, Number(item.stockSantiago || 0))
+              : Number(item.stock || 0);
 
         return {
           item,
@@ -5740,6 +5787,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
         const nuevosDesdeLuna = itemsCombinadosIa
           .filter((item) => {
+            if (
+              esItemBateriaAutomotriz(item) &&
+              item.stockSantiago !== undefined &&
+              Number(item.stockSantiago || 0) <= 0
+            ) {
+              return false;
+            }
             if (
               !puedeUsarStockTrasladoCentro &&
               item.nodoAilooId === 'soluparts' &&

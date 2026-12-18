@@ -292,7 +292,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
     const sufijoEntregaStock = esBateriaItem
       ? '(exclusivo para retiro en Enrique Olivares 224, La Florida)'
       : esSoloTrasladoCentro && Number.isFinite(diasTrasladoItem) && diasTrasladoItem > 0
-        ? `(el retiro en nuestra sucursal de La Florida, Enrique Olivares 224, toma aproximadamente ${diasTrasladoItem} ${diasTrasladoItem === 1 ? 'día hábil' : 'días hábiles'} desde tu compra, o disponible con despacho a domicilio)`
+        ? `(el retiro en nuestra sucursal de La Florida, Enrique Olivares 224, toma aproximadamente ${diasTrasladoItem} ${diasTrasladoItem === 1 ? 'día hábil' : 'días hábiles'} desde tu compra, o si eliges despacho a domicilio, el repuesto llega a Santiago en aproximadamente ${diasTrasladoItem} ${diasTrasladoItem === 1 ? 'día hábil' : 'días hábiles'} desde tu compra y luego se despacha)`
         : '(retiro en Enrique Olivares 224, La Florida o despacho)';
     if (
       esBodegaPropiaOLocal &&
@@ -496,6 +496,7 @@ export function construirRespuestaAgente1Recepcion({
   textoCliente = '',
   minutosInactivo = 0,
   lecturaImagenIa = '',
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 }) {
   if (intencion === 'SALUDO_RETOMA_CON_COTIZACION_PREVIA') {
     const vehTxt = [vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
@@ -543,6 +544,23 @@ export function construirRespuestaAgente1Recepcion({
     const refProd = item
       ? `tu **${formatearNombreProductoParaVehiculoCliente(item.nombre)}** (\`${item.skuPublicoFrp}\`)`
       : 'tu repuesto';
+    const promEnvSinComuna = calcularPromesaRetiroYDespacho({
+      itemsCarrito: carritoCotizado,
+      mapTraslado,
+    });
+    const tieneTrasladoCentro =
+      promEnvSinComuna.tipoOrigenConsolidado === 'bodega_centro_traslado' ||
+      promEnvSinComuna.tipoOrigenConsolidado === 'mixto_santiago_y_traslado';
+    if (tieneTrasladoCentro) {
+      return (
+        `¡Claro que sí! 🚚 Despachamos a todo Santiago y regiones con estos **valores referenciales de envío**:\n` +
+        `• **Santiago (RM):** entre **$3.990 y $6.990 IVA inc.** referencial.\n` +
+        `• **Zona Centro (V, VI, VII y IV Región):** alrededor de **$4.990 a $7.990 IVA inc.** referencial.\n` +
+        `• **Zona Sur y Norte:** alrededor de **$5.990 a $10.490 IVA inc.** referencial.\n` +
+        `• **Plazo de despacho:** ${promEnvSinComuna.promesaDespachoSantiagoDetallada}\n` +
+        `¿A qué **comuna o ciudad** necesitas el envío de ${refProd} para darte el valor referencial de tu localidad?`
+      );
+    }
     return (
       `¡Claro que sí! 🚚 Despachamos a todo Santiago y regiones con estos **valores referenciales de envío**:\n` +
       `• **Santiago (RM):** entre **$3.990 y $6.990 IVA inc.** referencial (24 a 48 hrs).\n` +

@@ -68,6 +68,10 @@ import {
   esItemBateriaAutomotriz,
   resolverRutaEscalamientoAgente2,
   calcularFrescuraStockItem,
+  construirNotaPlazoRetiroTraslado,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
 } from '../agents/orquestadorRepuestin.js';
 import {
   elegirMejorOfertaMesaWsp,
@@ -137,20 +141,25 @@ let cacheCatalogoAgente = {
   palabrasPiezasCatalogo: null,
   ultimaSincronizacionCatalogo: null,
   ultimaIngestaOrigenAiloo: null,
+  mapTrasladoNodo: undefined,
   nodoTimestampExpiraEn: 0,
   expiraEn: 0,
   inicializadoDemo: false,
 };
 const CACHE_AGENTE_TTL_MS = 3 * 60 * 1000;
+export const NODO_TS_TTL_MS = Math.max(
+  1000,
+  Number(process.env.NODO_TS_TTL_MS) || 120 * 1000
+);
 
 export function invalidarCacheCatalogoAgenteParaPruebas({
   incluirInicializadoDemo = false,
 } = {}) {
-  const permitir =
-    process.env.NODE_ENV !== 'production' || process.env.ALLOW_TEST_OVERRIDES === '1';
+  const permitir = process.env.ALLOW_TEST_OVERRIDES === '1';
   if (!permitir) return false;
   cacheCatalogoAgente.expiraEn = 0;
   cacheCatalogoAgente.nodoTimestampExpiraEn = 0;
+  cacheCatalogoAgente.mapTrasladoNodo = undefined;
   cacheCatalogoAgente.itemsInventario = null;
   cacheCatalogoAgente.todasReglas = null;
   if (incluirInicializadoDemo) {
@@ -159,34 +168,55 @@ export function invalidarCacheCatalogoAgenteParaPruebas({
   return true;
 }
 
-async function obtenerTimestampsNodoSolupartsCacheado({ forzar = false } = {}) {
-  const ahora = Date.now();
+async function leerDocumentoNodoSoluparts() {
   if (
-    !forzar &&
-    (ahora < cacheCatalogoAgente.expiraEn || ahora < cacheCatalogoAgente.nodoTimestampExpiraEn)
+    process.env.ALLOW_TEST_OVERRIDES === '1' &&
+    globalThis.__TEST_NODO_SOLUPARTS_DOC_OVERRIDE__ &&
+    typeof globalThis.__TEST_NODO_SOLUPARTS_DOC_OVERRIDE__ === 'object'
   ) {
-    return {
-      ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo || null,
-      ultimaIngestaOrigenAiloo: cacheCatalogoAgente.ultimaIngestaOrigenAiloo || null,
-    };
+    return { ...globalThis.__TEST_NODO_SOLUPARTS_DOC_OVERRIDE__ };
   }
   const nodoSolSnap = await db
     .collection(COLECCION_NODOS_AILOO)
     .doc('soluparts')
     .get()
     .catch(() => null);
-  const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
+  return nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
+}
+
+export async function obtenerTimestampsNodoSolupartsCacheado({
+  forzar = false,
+  ahoraMs = Date.now(),
+} = {}) {
+  const ahora = Number.isFinite(ahoraMs) && ahoraMs > 0 ? ahoraMs : Date.now();
+  // Usa su propio TTL de 120 s (NODO_TS_TTL_MS), desacoplado de CACHE_AGENTE_TTL_MS (expiraEn del catálogo)
+  if (
+    !forzar &&
+    cacheCatalogoAgente.nodoTimestampExpiraEn > 0 &&
+    ahora < cacheCatalogoAgente.nodoTimestampExpiraEn
+  ) {
+    return {
+      ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo || null,
+      ultimaIngestaOrigenAiloo: cacheCatalogoAgente.ultimaIngestaOrigenAiloo || null,
+      mapTrasladoNodo: cacheCatalogoAgente.mapTrasladoNodo,
+    };
+  }
+  const nodoSolData = await leerDocumentoNodoSoluparts();
   const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
   const ultimaIngestaOrigenAiloo =
     nodoSolData.ultimaIngestaOrigenAiloo ||
     nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
     null;
+  const mapTrasladoNodo =
+    nodoSolData.mapTraslado !== undefined ? nodoSolData.mapTraslado : undefined;
   cacheCatalogoAgente.ultimaSincronizacionCatalogo = ultimaSincronizacionCatalogo;
   cacheCatalogoAgente.ultimaIngestaOrigenAiloo = ultimaIngestaOrigenAiloo;
-  cacheCatalogoAgente.nodoTimestampExpiraEn = ahora + CACHE_AGENTE_TTL_MS;
+  cacheCatalogoAgente.mapTrasladoNodo = mapTrasladoNodo;
+  cacheCatalogoAgente.nodoTimestampExpiraEn = ahora + NODO_TS_TTL_MS;
   return {
     ultimaSincronizacionCatalogo,
     ultimaIngestaOrigenAiloo,
+    mapTrasladoNodo,
   };
 }
 
@@ -252,63 +282,51 @@ function indexarVocabularioYModelosDesdeCatalogo(itemsInventario = []) {
 async function obtenerCatalogoEInteligenciaCacheada({
   forzar = false,
   refrescarSoloNodo = false,
+  ahoraMs = Date.now(),
 } = {}) {
-  const ahora = Date.now();
-  if (
-    refrescarSoloNodo &&
-    !forzar &&
-    cacheCatalogoAgente.itemsInventario &&
-    cacheCatalogoAgente.todasReglas
-  ) {
-    const nodoSolSnap = await db
-      .collection(COLECCION_NODOS_AILOO)
-      .doc('soluparts')
-      .get()
-      .catch(() => null);
-    const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
-    const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
-    const ultimaIngestaOrigenAiloo =
-      nodoSolData.ultimaIngestaOrigenAiloo ||
-      nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
-      null;
-    cacheCatalogoAgente.ultimaSincronizacionCatalogo = ultimaSincronizacionCatalogo;
-    cacheCatalogoAgente.ultimaIngestaOrigenAiloo = ultimaIngestaOrigenAiloo;
-    return {
-      itemsInventario: cacheCatalogoAgente.itemsInventario,
-      todasReglas: cacheCatalogoAgente.todasReglas,
-      indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
-      ultimaSincronizacionCatalogo,
-      ultimaIngestaOrigenAiloo,
-    };
-  }
+  const ahora = Number.isFinite(ahoraMs) && ahoraMs > 0 ? ahoraMs : Date.now();
   if (
     !forzar &&
     cacheCatalogoAgente.itemsInventario &&
     cacheCatalogoAgente.todasReglas &&
     ahora < cacheCatalogoAgente.expiraEn
   ) {
+    // Si expiró el TTL propio de 120 s del nodo (NODO_TS_TTL_MS) o se pidió refrescarSoloNodo,
+    // refrescar únicamente el documento del nodo sin recargar los 7.800+ ítems del catálogo.
+    if (
+      refrescarSoloNodo ||
+      cacheCatalogoAgente.nodoTimestampExpiraEn <= 0 ||
+      ahora >= cacheCatalogoAgente.nodoTimestampExpiraEn
+    ) {
+      await obtenerTimestampsNodoSolupartsCacheado({
+        forzar: true,
+        ahoraMs: ahora,
+      });
+    }
     return {
       itemsInventario: cacheCatalogoAgente.itemsInventario,
       todasReglas: cacheCatalogoAgente.todasReglas,
       indiceFitmentFrp: cacheCatalogoAgente.indiceFitmentFrp,
       ultimaSincronizacionCatalogo: cacheCatalogoAgente.ultimaSincronizacionCatalogo,
       ultimaIngestaOrigenAiloo: cacheCatalogoAgente.ultimaIngestaOrigenAiloo,
+      mapTrasladoNodo: cacheCatalogoAgente.mapTrasladoNodo,
     };
   }
-  const [conSnap, invSnap, provSnap, nodoSolSnap] = await Promise.all([
+  const [conSnap, invSnap, provSnap, nodoSolData] = await Promise.all([
     db.collection(COLECCION_CONOCIMIENTO).get(),
     db.collection(COLECCION_INVENTARIO).get(),
     db.collection(COLECCION_PROVEEDORES).get().catch(() => ({ docs: [] })),
-    db.collection(COLECCION_NODOS_AILOO).doc('soluparts').get().catch(() => null),
+    leerDocumentoNodoSoluparts(),
   ]);
   const todasReglas = conSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const todosProveedores = (provSnap.docs || []).map((d) => ({ id: d.id, ...d.data() }));
-  const nodoSolData = nodoSolSnap && nodoSolSnap.exists ? nodoSolSnap.data() || {} : {};
   const ultimaSincronizacionCatalogo = nodoSolData.ultimaSincronizacionCatalogo || null;
   const ultimaIngestaOrigenAiloo =
     nodoSolData.ultimaIngestaOrigenAiloo ||
     nodoSolData.ultimoResumenCatalogo?.ultimaIngestaOrigenAiloo ||
     null;
+  const mapTrasladoNodo =
+    nodoSolData.mapTraslado !== undefined ? nodoSolData.mapTraslado : undefined;
   // Excluir cualquier ítem antiguo de Global (ya que Global es únicamente proveedor de cotización WSP y no de Ailoo/ERP interno)
   const itemsInventario = invSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
@@ -384,7 +402,8 @@ async function obtenerCatalogoEInteligenciaCacheada({
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo,
     ultimaIngestaOrigenAiloo,
-    nodoTimestampExpiraEn: ahora + CACHE_AGENTE_TTL_MS,
+    mapTrasladoNodo,
+    nodoTimestampExpiraEn: ahora + NODO_TS_TTL_MS,
     expiraEn: ahora + CACHE_AGENTE_TTL_MS,
   };
   return {
@@ -393,6 +412,7 @@ async function obtenerCatalogoEInteligenciaCacheada({
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo,
     ultimaIngestaOrigenAiloo,
+    mapTrasladoNodo,
   };
 }
 
@@ -2341,7 +2361,7 @@ function detectarComunaOModalidadEntrega(texto = '') {
   }
 
   const pideRetiro =
-    /\b(PARA\s+RETIRO|QUIERO\s+RETIRAR|LO\s+RETIRO|VOY\s+A\s+RETIRAR|RETIRO\s+EN\s+(?:TIENDA|SUCURSAL|BODEGA|LA\s+FLORIDA|MOSTRADOR)|VOY\s+A\s+BUSCAR)\b/.test(
+    /\b(PARA\s+RETIRO|QUIERO\s+RETIRAR|LO\s+RETIRO|VOY\s+A\s+RETIRAR|(?:RETIRO|RETIRAR)\s+EN\s+(?:LA\s+|NUESTRA\s+)?(?:TIENDA|SUCURSAL|BODEGA|LA\s+FLORIDA|MOSTRADOR)|PUEDO\s+RETIRAR|CUANDO\s+(?:PUEDO\s+)?RETIRAR|VOY\s+A\s+BUSCAR)\b/.test(
       upper
     ) || /^(RETIRO|RETIRAR|EN\s+TIENDA|LA\s+FLORIDA)$/i.test(upper);
 
@@ -3231,6 +3251,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
         carritoConVariante.length > 1 && linksCarroVar?.urlCarroUnificado
           ? `\n\n🛒 **Comprar todos juntos en un solo carro:**\n👉 ${linksCarroVar.urlCarroUnificado}`
           : '';
+      const mapTrasladoVar =
+        process.env.ALLOW_TEST_OVERRIDES === '1' && sesion?.mapTrasladoOverride !== undefined
+          ? sesion.mapTrasladoOverride
+          : cacheCatalogoAgente.mapTrasladoNodo !== undefined
+            ? cacheCatalogoAgente.mapTrasladoNodo
+            : TABLA_MAP_TRASLADO_OFICIAL;
+      const bloqueNotaRetiroVar = construirNotaPlazoRetiroTraslado({
+        itemsEvaluar: carritoConVariante,
+        mapTraslado: mapTrasladoVar,
+      });
       const encabezadoSeleccion =
         listaElegidas.length > 1
           ? `¡Perfecto! 🚗 Agregué las **${listaElegidas.length} opciones** seleccionadas a tu cotización para **${etiquetaVehVar}**:`
@@ -3240,7 +3270,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         `${lineasElegidas.join('\n')}\n\n` +
         `🛒 **Total en tu carrito (${carritoConVariante.length} ${
           carritoConVariante.length === 1 ? 'ítem' : 'ítems'
-        }):** **$${totalCarritoIva.toLocaleString('es-CL')} IVA inc.**${bloqueCarroUnif}\n\n` +
+        }):** **$${totalCarritoIva.toLocaleString('es-CL')} IVA inc.**${bloqueCarroUnif}${bloqueNotaRetiroVar}\n\n` +
         `Puedes finalizar tu compra directo en el link para reservar tu unidad. ¿Tienes alguna duda sobre el repuesto?`;
 
       return {
@@ -3642,8 +3672,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       nodosActivos: nodosDespachoActivos,
       modalidad: 'Despacho a domicilio',
     });
+    const mapTrasladoEntrega =
+      process.env.ALLOW_TEST_OVERRIDES === '1' && sesion?.mapTrasladoOverride !== undefined
+        ? sesion.mapTrasladoOverride
+        : cacheCatalogoAgente.mapTrasladoNodo !== undefined
+          ? cacheCatalogoAgente.mapTrasladoNodo
+          : TABLA_MAP_TRASLADO_OFICIAL;
     const promesaEntrega = calcularPromesaRetiroYDespacho({
       itemsCarrito: carritoActual,
+      mapTraslado: mapTrasladoEntrega,
     });
     const costoEnvioRef = Number(cotizacionRef.costoDespachoConIva || 0);
     const rangoRefTxt = cotizacionRef.rangoReferencialTexto
@@ -4337,6 +4374,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
       accionTomadaConv = 'respuesta_contextual_producto_cotizado';
       const tsNodo = await obtenerTimestampsNodoSolupartsCacheado({
         forzar: forzarRecargaNodoTest,
+        ahoraMs: ahoraMsEfectivo,
       });
       const ultimaSincronizacionCatalogoConv =
         ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : tsNodo.ultimaSincronizacionCatalogo;
@@ -4344,6 +4382,12 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ultimaIngestaOrigenEfectiva !== undefined
           ? ultimaIngestaOrigenEfectiva
           : tsNodo.ultimaIngestaOrigenAiloo ?? null;
+      const mapTrasladoConv =
+        permitirOverridesPrueba && sesion?.mapTrasladoOverride !== undefined
+          ? sesion.mapTrasladoOverride
+          : tsNodo.mapTrasladoNodo !== undefined
+            ? tsNodo.mapTrasladoNodo
+            : TABLA_MAP_TRASLADO_OFICIAL;
       hechoBase = construirRespuestaPreguntaSobreProductoCotizado({
         textoCliente: textoBruto,
         carritoCotizado: carritoActual,
@@ -4354,6 +4398,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ultimaIngestaOrigenAiloo: ultimaIngestaOrigenAilooConv,
         ultimaSincronizacionCatalogo: ultimaSincronizacionCatalogoConv,
         ahoraMs: ahoraMsEfectivo,
+        mapTraslado: mapTrasladoConv,
       });
     } else if (clasificacion.tipo === 'PIDIO_ENVIO_SIN_COMUNA') {
       accionTomadaConv = 'solicitud_comuna_para_envio';
@@ -4471,8 +4516,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       accionTomadaConv = 'consulta_retiro_despacho';
       const itemsBateriaCons = carritoActual.filter((it) => esItemBateriaAutomotriz(it));
       const itemsNoBateriaCons = carritoActual.filter((it) => !esItemBateriaAutomotriz(it));
+      const mapTrasladoCons =
+        permitirOverridesPrueba && sesion?.mapTrasladoOverride !== undefined
+          ? sesion.mapTrasladoOverride
+          : cacheCatalogoAgente.mapTrasladoNodo !== undefined
+            ? cacheCatalogoAgente.mapTrasladoNodo
+            : TABLA_MAP_TRASLADO_OFICIAL;
       const prom = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
+        mapTraslado: mapTrasladoCons,
       });
       if (itemsBateriaCons.length > 0 && itemsNoBateriaCons.length === 0) {
         const ultBat = itemsBateriaCons[itemsBateriaCons.length - 1];
@@ -4581,8 +4633,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
       }
     } else if (clasificacion.tipo === 'CONSULTA_SUCURSAL') {
       accionTomadaConv = 'consulta_sucursal';
+      const mapTrasladoSuc =
+        permitirOverridesPrueba && sesion?.mapTrasladoOverride !== undefined
+          ? sesion.mapTrasladoOverride
+          : cacheCatalogoAgente.mapTrasladoNodo !== undefined
+            ? cacheCatalogoAgente.mapTrasladoNodo
+            : TABLA_MAP_TRASLADO_OFICIAL;
       const promSuc = calcularPromesaRetiroYDespacho({
         itemsCarrito: carritoActual,
+        mapTraslado: mapTrasladoSuc,
       });
       const ultItemSuc = carritoActual[carritoActual.length - 1];
       const nomItemSuc = ultItemSuc
@@ -4743,8 +4802,10 @@ export async function ejecutarCascadaAgenteOmnicanal({
     indiceFitmentFrp,
     ultimaSincronizacionCatalogo: ultimaSyncCache,
     ultimaIngestaOrigenAiloo: ultimaOrigenCache,
+    mapTrasladoNodo: mapTrasladoNodoCache,
   } = await obtenerCatalogoEInteligenciaCacheada({
     refrescarSoloNodo: forzarRecargaNodoTest,
+    ahoraMs: ahoraMsEfectivo,
   });
   const ultimaSincronizacionCatalogo =
     ultimaSyncEfectiva !== undefined ? ultimaSyncEfectiva : ultimaSyncCache;
@@ -4752,6 +4813,16 @@ export async function ejecutarCascadaAgenteOmnicanal({
     ultimaIngestaOrigenEfectiva !== undefined
       ? ultimaIngestaOrigenEfectiva
       : ultimaOrigenCache ?? null;
+  const mapTrasladoEfectivo =
+    permitirOverridesPrueba && sesion?.mapTrasladoOverride !== undefined
+      ? sesion.mapTrasladoOverride
+      : mapTrasladoNodoCache !== undefined
+        ? mapTrasladoNodoCache
+        : TABLA_MAP_TRASLADO_OFICIAL;
+  const diasHabilesTrasladoCentro =
+    calcularDiasHabilesTrasladoBodegaCentro(mapTrasladoEfectivo);
+  const puedeUsarStockTrasladoCentro =
+    Number.isFinite(diasHabilesTrasladoCentro) && diasHabilesTrasladoCentro > 0;
 
   const reglasAplicadasGlobal = [];
   const candidatosEncontradosGlobal = [];
@@ -5496,10 +5567,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
           }
         }
 
+        // Si map_traslado no tiene dato o no se puede calcular N (puedeUsarStockTrasladoCentro === false),
+        // no prometer plazo: los ítems con stock solo en bodega centro se tratan como sin stock (0) y van a mesa de proveedores.
+        const stockRancaguaEfectivo = puedeUsarStockTrasladoCentro
+          ? Number(item.stockRancagua || 0)
+          : 0;
         const stockSinSerena =
           item.nodoAilooId === 'soluparts' &&
           (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
-            ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
+            ? Math.max(0, Number(item.stockSantiago || 0) + stockRancaguaEfectivo)
             : Number(item.stock || 0);
 
         return {
@@ -5664,6 +5740,15 @@ export async function ejecutarCascadaAgenteOmnicanal({
         const limiteOpciones = esSoloMarcaSinModelo ? 5 : pideParODos ? 2 : 1;
         const nuevosDesdeLuna = itemsCombinadosIa
           .filter((item) => {
+            if (
+              !puedeUsarStockTrasladoCentro &&
+              item.nodoAilooId === 'soluparts' &&
+              (item.stockSantiago !== undefined || item.stockRancagua !== undefined) &&
+              Number(item.stockSantiago || 0) <= 0 &&
+              Number(item.stockRancagua || 0) > 0
+            ) {
+              return false;
+            }
             const nomNorm = normalizarTextoAutomotriz(String(item.nombre || ''))
               .toUpperCase()
               .normalize('NFD')
@@ -5757,6 +5842,23 @@ export async function ejecutarCascadaAgenteOmnicanal({
             ? `https://www.soluparts.cl/Content/products/${item.idAiloo}_600.jpg`
             : '');
 
+        const stockSantiagoCand =
+          item.nodoAilooId === 'soluparts' &&
+          (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+            ? Math.max(0, Number(item.stockSantiago || 0))
+            : Math.max(0, Number(item.stockSantiago ?? item.stock ?? 0));
+        const stockRancaguaCand =
+          item.nodoAilooId === 'soluparts' &&
+          (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
+            ? Math.max(0, Number(item.stockRancagua || 0))
+            : Math.max(0, Number(item.stockRancagua || 0));
+        const esSoloTrasladoCentroCand =
+          item.nodoAilooId === 'soluparts' &&
+          !esItemBateriaAutomotriz(item) &&
+          (item.stockSantiago !== undefined || item.stockRancagua !== undefined) &&
+          stockSantiagoCand <= 0 &&
+          stockRancaguaCand > 0;
+
         candidatosEncontradosGlobal.push({
           id: item.id,
           codigoInterno: item.codigo,
@@ -5779,18 +5881,14 @@ export async function ejecutarCascadaAgenteOmnicanal({
           stock:
             item.nodoAilooId === 'soluparts' &&
             (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
-              ? Math.max(0, Number(item.stockSantiago || 0) + Number(item.stockRancagua || 0))
+              ? Math.max(0, stockSantiagoCand + stockRancaguaCand)
               : Number(item.stock || 0),
-          stockSantiago:
-            item.nodoAilooId === 'soluparts' &&
-            (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
-              ? Math.max(0, Number(item.stockSantiago || 0))
-              : Math.max(0, Number(item.stockSantiago ?? item.stock ?? 0)),
-          stockRancagua:
-            item.nodoAilooId === 'soluparts' &&
-            (item.stockSantiago !== undefined || item.stockRancagua !== undefined)
-              ? Math.max(0, Number(item.stockRancagua || 0))
-              : Math.max(0, Number(item.stockRancagua || 0)),
+          stockSantiago: stockSantiagoCand,
+          stockRancagua: stockRancaguaCand,
+          soloBodegaCentroTraslado: esSoloTrasladoCentroCand,
+          diasHabilesTrasladoRetiro: esSoloTrasladoCentroCand
+            ? diasHabilesTrasladoCentro
+            : null,
           ubicacion: String(item.ubicacion || item.ubicacionBodega || '').trim(),
           cantidad: 1,
           precioCostoProveedor: costo,
@@ -5997,6 +6095,7 @@ export async function ejecutarCascadaAgenteOmnicanal({
         ultimaIngestaOrigenAiloo,
         ultimaSincronizacionCatalogo,
         ahoraMs: ahoraMsEfectivo,
+        mapTraslado: mapTrasladoEfectivo,
       });
     } else if (reglasAplicadasGlobal.length > 0) {
       const r = reglasAplicadasGlobal[0];
@@ -6370,9 +6469,13 @@ export async function ejecutarCascadaAgenteOmnicanal({
         const introParcial = algunItemParcialDesactualizadoMas12h
           ? `¡Lo encontré en catálogo! 🚗 Para tu **${etiquetaVehiculo}** tenemos registrado (sujeto a confirmación con nuestro equipo):\n\n`
           : `¡Lo encontré! 🚗 Para tu **${etiquetaVehiculo}** tenemos disponible:\n\n`;
+        const notaRetiroParcial = construirNotaPlazoRetiroTraslado({
+          itemsEvaluar: candidatosEncontradosGlobal,
+          mapTraslado: mapTrasladoEfectivo,
+        });
         respuestaTexto =
           `${introParcial}` +
-          `${lineasDisponibles.join('\n')}\n\n` +
+          `${lineasDisponibles.join('\n')}${notaRetiroParcial}\n\n` +
           `Sobre **${resumenFaltantes}**, no lo tenemos en stock en este momento. ¿Te parece si lo buscamos con proveedores locales y te enviamos la mejor oferta?`;
       } else {
         const notaCarritoPrevioActivo =

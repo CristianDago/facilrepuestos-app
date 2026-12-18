@@ -18,8 +18,17 @@
 import {
   cotizarDespachoAnticipado,
   calcularPromesaRetiroYDespacho,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
 } from '../services/logisticaTarifarioService.js';
 import { esItemStockPropioOlivares224, esItemSoluparts } from './agente2BuscadorErp.js';
+
+export {
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
+};
 
 export const REGLAS_OPERATIVAS_PROVEEDORES = {
   bodega_olivares_224: {
@@ -78,6 +87,7 @@ export function esItemBateriaAutomotriz(item = {}) {
 export function evaluarLogisticaYDespachoAgente3({
   items = [],
   comunaCliente = null,
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 }) {
   const lista = Array.isArray(items) ? items : [];
   const itemsBateria = lista.filter((it) => esItemBateriaAutomotriz(it));
@@ -107,7 +117,7 @@ export function evaluarLogisticaYDespachoAgente3({
     itemsCarrito: listaParaDespacho,
     modalidad: 'Despacho a domicilio',
   });
-  const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito: lista });
+  const promesaSla = calcularPromesaRetiroYDespacho({ itemsCarrito: lista, mapTraslado });
 
   const costoDespachoIva = Number(cotizacionEnvio?.costoDespachoConIva || 0);
   const tallaCod = cotizacionEnvio?.volumetria?.tallaConsolidada || 'S';
@@ -144,9 +154,12 @@ export function evaluarLogisticaYDespachoAgente3({
 
   if (todosSonSolupartsOPropio && algunoEsSoluparts) {
     const textoRetiroSoluparts =
-      promesaSla.esLunesAViernes && promesaSla.antesDeLas1130
-        ? `📍 **Retiro en Sucursal (Enrique Olivares 224, La Florida):** Si realizas tu compra en nuestro portal **antes de las 11:30 hrs**, puedes retirarlo **hoy mismo a partir de las 15:30 hrs (3:30 PM)** en **Enrique Olivares 224, La Florida** (si compras después de las 11:30 hrs, queda disponible para retiro mañana desde las 15:30 hrs).`
-        : `📍 **Retiro en Sucursal (Enrique Olivares 224, La Florida):** Comprando en nuestro portal **facilrepuestos.cl**, tu pedido entra en el corte de antes de las 12:00 del siguiente día hábil y puedes retirarlo **a partir de las 15:30 hrs (3:30 PM) del día siguiente** en **Enrique Olivares 224, La Florida** (las compras antes de las 11:30 hrs se retiran el mismo día desde las 15:30 hrs).`;
+      promesaSla.tipoOrigenConsolidado === 'bodega_centro_traslado' ||
+      promesaSla.tipoOrigenConsolidado === 'mixto_santiago_y_traslado'
+        ? `📍 **Retiro en Sucursal (Enrique Olivares 224, La Florida):** ${promesaSla.promesaRetiroCorta}.`
+        : promesaSla.esLunesAViernes && promesaSla.antesDeLas1130
+          ? `📍 **Retiro en Sucursal (Enrique Olivares 224, La Florida):** Si realizas tu compra en nuestro portal **antes de las 11:30 hrs**, puedes retirarlo **hoy mismo a partir de las 15:30 hrs (3:30 PM)** en **Enrique Olivares 224, La Florida** (si compras después de las 11:30 hrs, queda disponible para retiro mañana desde las 15:30 hrs).`
+          : `📍 **Retiro en Sucursal (Enrique Olivares 224, La Florida):** Comprando en nuestro portal **facilrepuestos.cl**, tu pedido entra en el corte de antes de las 12:00 del siguiente día hábil y puedes retirarlo **a partir de las 15:30 hrs (3:30 PM) del día siguiente** en **Enrique Olivares 224, La Florida** (las compras antes de las 11:30 hrs se retiran el mismo día desde las 15:30 hrs).`;
 
     return {
       permitePagoPresencialLaFlorida: false,

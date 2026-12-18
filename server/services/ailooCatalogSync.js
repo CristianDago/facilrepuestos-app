@@ -224,6 +224,7 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
       // (una por cada vehículo compatible). Agrupamos por producto_id para consolidar
       // todas sus marcas/modelos compatibles sin duplicar documentos en Firestore.
       const rawInvTable = `${nodo.projectId}.${datasetId}.raw_inventario`;
+      const mapTrasladoTable = `${nodo.projectId}.${datasetId}.map_traslado`;
       const query = `
         SELECT
           CAST(producto_id AS STRING) AS id_ailoo,
@@ -269,7 +270,20 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
             SELECT FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E3SZ', MAX(_ingestado_en))
             FROM \`${rawInvTable}\`
             WHERE _fecha_snapshot >= DATE_SUB(CURRENT_DATE(), INTERVAL 2 DAY)
-          ) AS ultima_ingesta_origen_iso
+          ) AS ultima_ingesta_origen_iso,
+          (
+            SELECT STRING_AGG(
+              CONCAT(
+                UPPER(TRIM(IFNULL(zona_origen, ''))),
+                '->',
+                UPPER(TRIM(IFNULL(zona_destino, ''))),
+                ':',
+                CAST(IFNULL(horas_habiles, 0) AS STRING)
+              ),
+              '||'
+            )
+            FROM \`${mapTrasladoTable}\`
+          ) AS map_traslado_serializado
         FROM \`${fullView}\`
         WHERE (IFNULL(stock_santiago, 0) + IFNULL(stock_rancagua, 0)) > 0 AND IFNULL(precio, 0) > 0
         GROUP BY producto_id
@@ -326,11 +340,26 @@ async function obtenerCatalogoDesdeOrigenAiloo(nodo) {
           const rows = await ejecutarConsultaBigQuery();
           const ultimaIngestaOrigenAiloo =
             rows[0]?.ultima_ingesta_origen_iso || null;
+          const mapTrasladoRaw = String(rows[0]?.map_traslado_serializado || '').trim();
+          const mapTraslado = mapTrasladoRaw
+            ? mapTrasladoRaw
+                .split('||')
+                .map((entry) => {
+                  const [zonas, horasStr] = String(entry || '').split(':');
+                  const [zona_origen, zona_destino] = String(zonas || '').split('->');
+                  const horas_habiles = Number(horasStr);
+                  return zona_origen && zona_destino && Number.isFinite(horas_habiles)
+                    ? { zona_origen, zona_destino, horas_habiles }
+                    : null;
+                })
+                .filter(Boolean)
+            : null;
           return {
             modoOrigen: 'bigquery_live',
             vistaOrigen: fullView,
             items: rows,
             ultimaIngestaOrigenAiloo,
+            mapTraslado,
             intentos: intento,
           };
         } catch (errIntento) {
@@ -1053,6 +1082,9 @@ export async function sincronizarCatalogoNodoAiloo(
     await nodoRef.update({
       ultimaSincronizacionCatalogo: ahora,
       ...(ultimaIngestaOrigenAiloo ? { ultimaIngestaOrigenAiloo } : {}),
+      ...(Array.isArray(origen.mapTraslado) && origen.mapTraslado.length > 0
+        ? { mapTraslado: origen.mapTraslado }
+        : {}),
       ultimoError: null,
       ultimoResumenCatalogo: {
         totalLeidos: origen.items.length,

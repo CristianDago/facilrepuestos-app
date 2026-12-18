@@ -19,6 +19,9 @@ import { obtenerContextoHoraChile } from '../services/lunaConversacional.js';
 import {
   cotizarDespachoAnticipado,
   calcularPromesaRetiroYDespacho,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
 } from '../services/logisticaTarifarioService.js';
 import { esItemStockPropioOlivares224, esItemSoluparts } from './agente2BuscadorErp.js';
 
@@ -143,6 +146,7 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
   ultimaIngestaOrigenAiloo = null,
   ultimaSincronizacionCatalogo = null,
   ahoraMs = Date.now(),
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 }) {
   const limpio = String(textoCliente || '')
     .toLowerCase()
@@ -280,9 +284,16 @@ export function construirRespuestaPreguntaSobreProductoCotizado({
       /\bBATERIAS?\b/.test(nombreNormBat) ||
       /\bBATERIAS?\b/.test(categoriaNormBat) ||
       /\bBAT-\d+/i.test(skuUpper);
+    const esSoloTrasladoCentro = !esBateriaItem && esItemSoloBodegaCentroTraslado(item);
+    const diasTrasladoItem = esSoloTrasladoCentro
+      ? Number(item.diasHabilesTrasladoRetiro) ||
+        calcularDiasHabilesTrasladoBodegaCentro(mapTraslado)
+      : null;
     const sufijoEntregaStock = esBateriaItem
       ? '(exclusivo para retiro en Enrique Olivares 224, La Florida)'
-      : '(retiro en Enrique Olivares 224, La Florida o despacho)';
+      : esSoloTrasladoCentro && Number.isFinite(diasTrasladoItem) && diasTrasladoItem > 0
+        ? `(el retiro en nuestra sucursal de La Florida, Enrique Olivares 224, toma aproximadamente ${diasTrasladoItem} ${diasTrasladoItem === 1 ? 'día hábil' : 'días hábiles'} desde tu compra, o disponible con despacho a domicilio)`
+        : '(retiro en Enrique Olivares 224, La Florida o despacho)';
     if (
       esBodegaPropiaOLocal &&
       !item.ultimaIngestaAiloo &&

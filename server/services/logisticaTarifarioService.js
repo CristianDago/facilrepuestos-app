@@ -705,19 +705,96 @@ function resolverZonaDestinoYHub(direccionOComuna = "", nodosActivos = NODOS_DES
 }
 
 /**
+ * Tabla oficial parametrizada desde `soluparts-mostrador-prod.soluparts.map_traslado`
+ * (actualizada en sincronización a `nodos_ailoo/soluparts.mapTraslado`).
+ */
+const TABLA_MAP_TRASLADO_OFICIAL = [
+  { zona_origen: "MISMA", zona_destino: "MISMA", horas_habiles: 0, corte_hora: null },
+  { zona_origen: "SANTIAGO", zona_destino: "SANTIAGO", horas_habiles: 24, corte_hora: "13:00" },
+  { zona_origen: "RANCAGUA", zona_destino: "SANTIAGO", horas_habiles: 72, corte_hora: null },
+  { zona_origen: "SANTIAGO", zona_destino: "RANCAGUA", horas_habiles: 72, corte_hora: null },
+  { zona_origen: "SERENA", zona_destino: "SANTIAGO", horas_habiles: 120, corte_hora: null },
+  { zona_origen: "SANTIAGO", zona_destino: "SERENA", horas_habiles: 120, corte_hora: null },
+  { zona_origen: "RANCAGUA", zona_destino: "SERENA", horas_habiles: 120, corte_hora: null },
+  { zona_origen: "SERENA", zona_destino: "RANCAGUA", horas_habiles: 120, corte_hora: null },
+];
+
+/**
+ * Calcula los días hábiles de traslado entre bodega zona centro y Santiago
+ * a partir de `map_traslado` (`Math.ceil(horas_habiles / 24)`).
+ * Si `mapTraslado` no tiene dato o `horas_habiles` no es válido (> 0), retorna `null`.
+ */
+function calcularDiasHabilesTrasladoBodegaCentro(
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
+  { zonaOrigen = "RANCAGUA", zonaDestino = "SANTIAGO" } = {}
+) {
+  if (!Array.isArray(mapTraslado) || mapTraslado.length === 0) return null;
+  const origUpper = String(zonaOrigen || "").trim().toUpperCase();
+  const destUpper = String(zonaDestino || "").trim().toUpperCase();
+  const fila = mapTraslado.find((r) => {
+    if (!r || typeof r !== "object") return false;
+    const zo = String(r.zona_origen || r.zonaOrigen || "").trim().toUpperCase();
+    const zd = String(r.zona_destino || r.zonaDestino || "").trim().toUpperCase();
+    return (zo === origUpper && zd === destUpper) || (zo === destUpper && zd === origUpper);
+  });
+  const horas = Number(fila?.horas_habiles ?? fila?.horasHabiles);
+  if (!Number.isFinite(horas) || horas <= 0) return null;
+  return Math.ceil(horas / 24);
+}
+
+/**
+ * Determina si un ítem tiene stock únicamente en la bodega de zona centro (sin stock en Santiago).
+ * Excluye ítems de bodega propia (`FRP-LOC`, `FRP-OWN`, `stock_propio`) y baterías.
+ */
+function esItemSoloBodegaCentroTraslado(item = {}) {
+  if (!item || typeof item !== "object") return false;
+  if (item.soloBodegaCentroTraslado === true) return true;
+  const sku = String(item.skuPublicoFrp || item.codigo || "").toUpperCase();
+  const origen = String(item.origen || item.origenCatalogo || "").toLowerCase();
+  const nodo = String(item.nodoAilooId || "").toLowerCase();
+  const provNombre = String(item.proveedorNombre || item.proveedor || "").toLowerCase();
+  const esSolupartsItem =
+    nodo === "soluparts" ||
+    origen === "soluparts_ailoo" ||
+    sku.startsWith("FRP-SOL-") ||
+    provNombre.includes("solupart");
+  if (!esSolupartsItem) return false;
+
+  const nombrePieza = String(item.nombre || "")
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/\s+PARA\s+/)[0]
+    .trim();
+  const categoriaPieza = String(item.categoria || "")
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  const esBateria =
+    (/\bBATERIAS?\b/.test(`${nombrePieza} ${categoriaPieza}`) &&
+      !/\b(SOPORTE|BORNE|CABLE|FUNDA|TAPA|CAJA|ALTERNADOR|ARRANQUE|PARTIDA|MOTOR)\b/.test(
+        nombrePieza
+      )) ||
+    /\bBAT-\d+/i.test(sku);
+  if (esBateria) return false;
+
+  if (item.stockSantiago === undefined && item.stockRancagua === undefined) return false;
+  const stockStgo = Number(item.stockSantiago || 0);
+  const stockCentro = Number(item.stockRancagua || 0);
+  const stockTotal = Number(item.stock ?? stockStgo + stockCentro);
+  return stockTotal > 0 && stockStgo <= 0 && stockCentro > 0;
+}
+
+/**
  * Determina el SLA exacto de Retiro en Tienda (Enrique Olivares 224, La Florida) y
  * Despacho Delivery en Santiago según la hora actual en Chile (`America/Santiago`) y el
- * origen del stock de los repuestos:
- *   1. Stock propio FácilRepuestos -> Retiro inmediato / automático en Enrique Olivares 224.
- *   2. Soluparts (`FRP-SOL-*` / `soluparts_ailoo`):
- *      - Compras antes de las 11:30 del día -> Retiro a partir de las 15:30 hrs (3:30 PM) del mismo día en Enrique Olivares 224.
- *      - Compras posteriores a las 11:30 hrs -> pasan al corte de antes de las 12:00 del día siguiente, pudiendo retirar desde las 15:30 hrs (3:30 PM) del día siguiente en Enrique Olivares 224; o bien se calcula y entrega cotización de despacho según dimensión en Santiago y Chile.
- *   3. Portal de proveedores ERP locales (`portal_proveedor_local`) -> Despacho calculado según dimensión en Santiago y Chile (o retiro coordinado en 1h 30m).
- *   4. Despacho Delivery a todo Santiago -> 2 horas (Lunes a Viernes de 09:00 a 18:00 hrs; compras después de las 16:00 hrs se despachan al día hábil siguiente).
+ * origen del stock de los repuestos.
  */
 function calcularPromesaRetiroYDespacho({
   itemsCarrito = [],
   fechaActual = new Date(),
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 } = {}) {
   const partes = new Intl.DateTimeFormat("es-CL", {
     timeZone: "America/Santiago",
@@ -800,7 +877,46 @@ function calcularPromesaRetiroYDespacho({
   let promesaRetiroCorta = "";
   let promesaRetiroDetallada = "";
 
-  if (tieneSoluparts) {
+  const itemsSoloTrasladoCentro = lista.filter((it) => esItemSoloBodegaCentroTraslado(it));
+  const itemsEnSantiagoOPropio = lista.filter((it) => !esItemSoloBodegaCentroTraslado(it));
+  const diasTrasladoCalc =
+    Number(itemsSoloTrasladoCentro[0]?.diasHabilesTrasladoRetiro) ||
+    calcularDiasHabilesTrasladoBodegaCentro(mapTraslado);
+
+  const etiquetaCortaItem = (it) => {
+    const raw = String(it?.nombre || it?.skuPublicoFrp || "Repuesto").trim();
+    const base = raw.split(/\s+para\s+/i)[0].replace(/\s+/g, " ").trim();
+    const sku = it?.skuPublicoFrp ? ` (\`${it.skuPublicoFrp}\`)` : "";
+    return `**${base}**${sku}`;
+  };
+
+  if (
+    itemsSoloTrasladoCentro.length > 0 &&
+    itemsEnSantiagoOPropio.length === 0 &&
+    Number.isFinite(diasTrasladoCalc) &&
+    diasTrasladoCalc > 0
+  ) {
+    tipoOrigenConsolidado = "bodega_centro_traslado";
+    const txtDias = `${diasTrasladoCalc} ${diasTrasladoCalc === 1 ? "día hábil" : "días hábiles"}`;
+    promesaRetiroCorta = `El retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra`;
+    promesaRetiroDetallada = `Para este repuesto, el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra; o bien te calculamos despacho a domicilio según dimensión en Santiago y todo Chile.`;
+  } else if (
+    itemsSoloTrasladoCentro.length > 0 &&
+    itemsEnSantiagoOPropio.length > 0 &&
+    Number.isFinite(diasTrasladoCalc) &&
+    diasTrasladoCalc > 0
+  ) {
+    tipoOrigenConsolidado = "mixto_santiago_y_traslado";
+    const txtDias = `${diasTrasladoCalc} ${diasTrasladoCalc === 1 ? "día hábil" : "días hábiles"}`;
+    const nombresTraslado = itemsSoloTrasladoCentro.map(etiquetaCortaItem).join(", ");
+    const nombresStgo = itemsEnSantiagoOPropio.map(etiquetaCortaItem).join(", ");
+    const reglaStgoTxt =
+      esLunesAViernes && antesDeLas1130
+        ? "retiro hoy desde las 15:30 hrs comprando antes de las 11:30 hrs (o desde las 15:30 hrs del siguiente día hábil)"
+        : "retiro desde las 15:30 hrs del siguiente día hábil (compras antes de las 11:30 hrs se retiran el mismo día desde las 15:30 hrs)";
+    promesaRetiroCorta = `Para ${nombresTraslado}, el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra; mientras que para ${nombresStgo} tienes ${reglaStgoTxt}`;
+    promesaRetiroDetallada = `${promesaRetiroCorta}; o bien te calculamos despacho a domicilio según dimensión en Santiago y todo Chile.`;
+  } else if (tieneSoluparts) {
     tipoOrigenConsolidado = "soluparts";
     if (esLunesAViernes && antesDeLas1130) {
       promesaRetiroCorta =
@@ -828,9 +944,9 @@ function calcularPromesaRetiroYDespacho({
   } else {
     tipoOrigenConsolidado = "sin_items_especificos";
     promesaRetiroCorta =
-      "Retiro en Enrique Olivares 224, La Florida (Stock propio inmediato · Línea Soluparts desde 15:30 hrs comprando antes de 11:30 hrs)";
+      "Retiro en Enrique Olivares 224, La Florida (Stock propio inmediato · Línea Bodega Central desde 15:30 hrs comprando antes de 11:30 hrs)";
     promesaRetiroDetallada =
-      "En Enrique Olivares 224, La Florida tenemos: (1) Stock propio en tienda con retiro y pago inmediato; (2) Línea Bodega Central (Soluparts): comprando en nuestro portal antes de las 11:30 hrs puedes retirar el mismo día desde las 15:30 hrs (3:30 PM), y si compras después de las 11:30 hrs pasa para retiro desde las 15:30 hrs del día siguiente; (3) O bien calculamos y entregamos cotización de despacho según dimensión en Santiago y todo Chile.";
+      "En Enrique Olivares 224, La Florida tenemos: (1) Stock propio en tienda con retiro y pago inmediato; (2) Línea Bodega Central: comprando en nuestro portal antes de las 11:30 hrs puedes retirar el mismo día desde las 15:30 hrs (3:30 PM), y si compras después de las 11:30 hrs pasa para retiro desde las 15:30 hrs del día siguiente; (3) O bien calculamos y entregamos cotización de despacho según dimensión en Santiago y todo Chile.";
   }
 
   // Regla de Despacho Delivery a todo Santiago (2 horas entre 09:00 y 18:00 L-V; corte 16:00 hrs)
@@ -1015,6 +1131,9 @@ export {
   NODOS_DESPACHO_DEFAULT,
   TARIFAS_RM_ANILLOS,
   MACROZONAS_REGIONES,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
   clasificarTallaLogisticaRepuesto,
   calcularVolumetriaCarrito,
   calcularPromesaRetiroYDespacho,

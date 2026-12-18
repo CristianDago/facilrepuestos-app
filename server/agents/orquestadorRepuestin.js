@@ -26,6 +26,9 @@ import {
 import {
   evaluarLogisticaYDespachoAgente3,
   esItemBateriaAutomotriz,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
 } from './agente3LogisticaYProveedores.js';
 import { seleccionarTop3ProveedoresMesaWsp } from './agente4MesaYPublicadorTemporal.js';
 import { fusionarPedidoAdicionalEnCarrito } from './agente6PedidosAdicionales.js';
@@ -40,9 +43,52 @@ export {
   esItemSoluparts,
   evaluarLogisticaYDespachoAgente3,
   esItemBateriaAutomotriz,
+  TABLA_MAP_TRASLADO_OFICIAL,
+  calcularDiasHabilesTrasladoBodegaCentro,
+  esItemSoloBodegaCentroTraslado,
   seleccionarTop3ProveedoresMesaWsp,
   fusionarPedidoAdicionalEnCarrito,
 };
+
+/**
+ * Construye la nota explícita de plazo de retiro en Enrique Olivares 224, La Florida,
+ * cuando uno o más ítems tienen stock únicamente con traslado desde bodega zona centro
+ * (plazo parametrizado desde `map_traslado`, sin mencionar nunca Rancagua ni sucursales externas).
+ */
+export function construirNotaPlazoRetiroTraslado({
+  itemsEvaluar = [],
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
+} = {}) {
+  const noBaterias = (Array.isArray(itemsEvaluar) ? itemsEvaluar : []).filter(
+    (it) => !esItemBateriaAutomotriz(it)
+  );
+  const itemsSoloTraslado = noBaterias.filter((it) => esItemSoloBodegaCentroTraslado(it));
+  const itemsEnSantiago = noBaterias.filter((it) => !esItemSoloBodegaCentroTraslado(it));
+  if (itemsSoloTraslado.length === 0) return '';
+
+  const dias =
+    Number(itemsSoloTraslado[0]?.diasHabilesTrasladoRetiro) ||
+    calcularDiasHabilesTrasladoBodegaCentro(mapTraslado);
+  if (!Number.isFinite(dias) || dias <= 0) return '';
+
+  const txtDias = `${dias} ${dias === 1 ? 'día hábil' : 'días hábiles'}`;
+  if (itemsEnSantiago.length === 0) {
+    return `\n\n📍 **Plazo de retiro en tienda:** Para ${
+      itemsSoloTraslado.length === 1 ? 'este repuesto' : 'estos repuestos'
+    }, **el retiro en nuestra sucursal de La Florida (Enrique Olivares 224) toma aproximadamente ${txtDias} desde tu compra** (o puedes elegir **despacho a domicilio** directo en la página).`;
+  }
+
+  const etiquetaItem = (it) =>
+    `**${formatearNombreProductoParaVehiculoCliente(it.nombre)}** (\`${it.skuPublicoFrp}\`)`;
+  const listaTrasladoTxt = itemsSoloTraslado.map(etiquetaItem).join(', ');
+  const listaSantiagoTxt = itemsEnSantiago.map(etiquetaItem).join(', ');
+  return (
+    `\n\n📍 **Plazos de retiro en nuestra sucursal de La Florida (Enrique Olivares 224):**\n` +
+    `• Para ${listaTrasladoTxt}: **el retiro en nuestra sucursal de La Florida toma aproximadamente ${txtDias} desde tu compra**.\n` +
+    `• Para ${listaSantiagoTxt}: **retiro el mismo día desde las 15:30 hrs comprando antes de las 11:30 hrs** (o desde las 15:30 hrs del siguiente día hábil).\n` +
+    `_(También puedes elegir **despacho a domicilio** directo en la página)_`
+  );
+}
 
 export const UMBRAL_FRESCURA_HASTA_3H_MS = 3 * 3600000;
 export const UMBRAL_FRESCURA_HASTA_12H_MS = 12 * 3600000;
@@ -200,6 +246,7 @@ export function redactarCotizacionOrquestada({
   ultimaIngestaOrigenAiloo = null,
   ultimaSincronizacionCatalogo = null,
   ahoraMs = Date.now(),
+  mapTraslado = TABLA_MAP_TRASLADO_OFICIAL,
 }) {
   const clasificacion = clasificarCandidatosErpPorReglaOrigen(carritoConsolidado);
   const itemsMostrar = esPedidoAdicional ? clasificacion.candidatos : candidatosNuevos;
@@ -270,6 +317,7 @@ export function redactarCotizacionOrquestada({
     const evalLog = evaluarLogisticaYDespachoAgente3({
       items: itemsNoBateriaMostrar,
       comunaCliente,
+      mapTraslado,
     });
     const cotEnv = evalLog?.cotizacionDespacho;
     const costoEnv = Number(cotEnv?.costoDespachoConIva || 0);
@@ -322,6 +370,18 @@ export function redactarCotizacionOrquestada({
     ? `\n\n🛒 **Total en tu carrito (${cantItemsCarrito} ${cantItemsCarrito === 1 ? 'ítem' : 'ítems'}):** **$${totalCarritoActualIva.toLocaleString('es-CL')} IVA inc.**`
     : '';
 
+  const itemsEvaluarParaRetiro =
+    !esVariantesMismaPieza &&
+    !esOpcionesPorModeloSinModeloEspecifico &&
+    Array.isArray(carritoConsolidado) &&
+    carritoConsolidado.length > 1
+      ? carritoConsolidado
+      : itemsMostrar;
+  const bloqueNotaRetiroTraslado = construirNotaPlazoRetiroTraslado({
+    itemsEvaluar: itemsEvaluarParaRetiro,
+    mapTraslado,
+  });
+
   const encabezado = esPedidoAdicional
     ? `➕ ¡Sumado a tu cotización! Compatible con tu **${etiquetaVehiculo}**:`
     : esOpcionesPorModeloSinModeloEspecifico
@@ -348,7 +408,7 @@ export function redactarCotizacionOrquestada({
 
   return (
     `${notaRespuestasPrevias}${encabezado}\n\n` +
-    `${lineasProductos.join('\n')}${lineaTotalCarrito}${bloqueCarroMultiple}${bloqueEnvioReferencial}${notaAprendida}\n\n` +
+    `${lineasProductos.join('\n')}${lineaTotalCarrito}${bloqueCarroMultiple}${bloqueNotaRetiroTraslado}${bloqueEnvioReferencial}${notaAprendida}\n\n` +
     `${preguntaFinal}`
   );
 }

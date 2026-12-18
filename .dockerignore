@@ -3,7 +3,10 @@
 **/.git
 **/.DS_Store
 _auditoria_claude/
+.firebase/
+server/tests/
 client/dist
+.env*
 client/.env*
 server/.env*
 server/.local-db.json

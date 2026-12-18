@@ -3,4 +3,5 @@ npm-debug.log
 .env
 .env.local
 serviceAccount.json
+tests/
 *.md

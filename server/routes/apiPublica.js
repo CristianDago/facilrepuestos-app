@@ -108,53 +108,77 @@ function extraerPatenteChilena(texto = '') {
   return null;
 }
 
-// Solo campos públicos — nunca precioCompra, proveedor, proveedorId, stockReservado, stockMinimo
-function sanitizarItem(doc) {
+const REGEX_TEXTO_INTERNO_PROHIBIDO = /\b(soluparts|ailoo|federado|rancagua|serena)\b/i;
+
+function limpiarTextoLibrePublico(val = '') {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  return REGEX_TEXTO_INTERNO_PROHIBIDO.test(s) ? '' : s;
+}
+
+// Solo campos públicos — nunca precioCompra, proveedor, proveedorId, stockReservado, stockMinimo, ubicacion, stockSantiago/Rancagua ni IDs internos Ailoo/Soluparts
+export function sanitizarItem(doc) {
   const d = typeof doc.data === 'function' ? doc.data() : doc;
-  const id = doc.id || d.id;
+  const rawId = String(doc.id || d.id || '');
   const disponible = round2(Math.max(0, (d.stock || 0) - (d.stockReservado || 0)));
   const wooProductId = Number(d.wooProductId) || null;
   const baseUrl = obtenerUrlBaseTiendaWoo();
-  const skuPublicoFrp = d.skuPublicoFrp || d.codigo || '';
+  const skuPublicoFrp = limpiarTextoLibrePublico(d.skuPublicoFrp || d.codigo || '');
+  const idPublico =
+    skuPublicoFrp ||
+    rawId.replace(/^(?:ailoo_soluparts_|soluparts_|ailoo_)/i, 'FRP-SOL-');
   const imgEfectiva = resolverImagenEfectivaProducto(d);
   const infoTalla = clasificarTallaLogisticaRepuesto(d);
+  const urlImgBruta = String(imgEfectiva?.url || '');
+  const imagenUrlPublica = REGEX_TEXTO_INTERNO_PROHIBIDO.test(urlImgBruta) ? '' : urlImgBruta;
+  const equivalenciasLimpias = (Array.isArray(d.equivalencias) ? d.equivalencias : [])
+    .map((eq) => {
+      if (typeof eq === 'string') return limpiarTextoLibrePublico(eq);
+      if (eq && typeof eq === 'object') {
+        const fab = limpiarTextoLibrePublico(eq.fabricante || '');
+        const cod = limpiarTextoLibrePublico(eq.codigo || '');
+        return cod ? { fabricante: fab || 'OEM', codigo: cod } : null;
+      }
+      return null;
+    })
+    .filter(Boolean);
 
   return {
-    id,
-    nombre: d.nombre || '',
-    descripcion: d.descripcion || '',
-    codigo: d.codigo || '',
+    id: idPublico,
+    nombre: limpiarTextoLibrePublico(d.nombre || ''),
+    descripcion: limpiarTextoLibrePublico(d.descripcion || ''),
+    codigo: limpiarTextoLibrePublico(d.codigo || ''),
     skuPublicoFrp,
-    fabricante: d.fabricante || '',
-    equivalencias: d.equivalencias || [],
-    categoria: d.categoria || '',
-    subcategoria: d.subcategoria || '',
-    subcategoriaDetalle: d.subcategoriaDetalle || '',
-    tipoPieza: d.tipoPieza || '',
-    posicion: d.posicion || 'NO APLICA',
-    lado: d.lado || 'NO APLICA',
+    fabricante: limpiarTextoLibrePublico(d.fabricante || ''),
+    equivalencias: equivalenciasLimpias,
+    categoria: limpiarTextoLibrePublico(d.categoria || ''),
+    subcategoria: limpiarTextoLibrePublico(d.subcategoria || ''),
+    subcategoriaDetalle: limpiarTextoLibrePublico(d.subcategoriaDetalle || ''),
+    tipoPieza: limpiarTextoLibrePublico(d.tipoPieza || ''),
+    posicion: limpiarTextoLibrePublico(d.posicion || 'NO APLICA') || 'NO APLICA',
+    lado: limpiarTextoLibrePublico(d.lado || 'NO APLICA') || 'NO APLICA',
     marcasCompatibles: Array.isArray(d.marcasCompatibles) ? d.marcasCompatibles : [],
     modelosCompatibles: d.modelosCompatibles || [],
     anioDesde: d.anioDesde || null,
     anioHasta: d.anioHasta || null,
-    precio: Number(d.precioVenta || d.precioCompra || 0),
-    unidad: d.unidad || 'unidad',
+    precio: Number(d.precioVenta || 0),
+    unidad: limpiarTextoLibrePublico(d.unidad || 'unidad') || 'unidad',
     disponible,
     enStock: disponible > 0,
     ocultarEnTienda: Boolean(d.ocultarEnTienda),
     tallaLogistica: d.tallaLogistica || infoTalla.tallaLogistica,
     pesoTarifableKg: d.pesoTarifableKg || infoTalla.pesoTarifableKg,
     dimensionesCm: d.dimensionesCm || infoTalla.dimensionesCm,
-    imagenUrl: imgEfectiva.url,
-    esFotoPropiaOem: imgEfectiva.esFotoPropiaOem,
+    imagenUrl: imagenUrlPublica,
+    esFotoPropiaOem: Boolean(imagenUrlPublica && imgEfectiva?.esFotoPropiaOem),
 
     wooProductId,
     urlProductoWoo: wooProductId
       ? `${baseUrl}/?p=${wooProductId}`
-      : `${baseUrl}/?s=${encodeURIComponent(skuPublicoFrp || d.nombre || '')}&post_type=product`,
+      : `${baseUrl}/?s=${encodeURIComponent(skuPublicoFrp || limpiarTextoLibrePublico(d.nombre || ''))}&post_type=product`,
     urlAgregarAlCarroWoo: wooProductId
       ? `${baseUrl}/?add-to-cart=${wooProductId}&quantity=1`
-      : `${baseUrl}/?s=${encodeURIComponent(skuPublicoFrp || d.nombre || '')}&post_type=product`,
+      : `${baseUrl}/?s=${encodeURIComponent(skuPublicoFrp || limpiarTextoLibrePublico(d.nombre || ''))}&post_type=product`,
   };
 }
 
@@ -403,7 +427,18 @@ router.get('/inventario', requireApiKey, async (req, res, next) => {
 // GET /api/public/inventario/:id — detalle de un ítem puntual
 router.get('/inventario/:id', requireApiKey, async (req, res, next) => {
   try {
-    const doc = await db.collection('inventario').doc(req.params.id).get();
+    const paramId = String(req.params.id || '').trim();
+    let doc = await db.collection('inventario').doc(paramId).get();
+    if (!doc.exists && paramId) {
+      const snapSku = await db
+        .collection('inventario')
+        .where('skuPublicoFrp', '==', paramId)
+        .limit(1)
+        .get();
+      if (!snapSku.empty) {
+        doc = snapSku.docs[0];
+      }
+    }
     if (!doc.exists) {
       return res.status(404).json({ success: false, error: 'No encontrado' });
     }
@@ -416,14 +451,36 @@ router.get('/inventario/:id', requireApiKey, async (req, res, next) => {
 // GET /api/public/tarifario-logistica — devuelve los nodos/talleres activos y la matriz de tarifas RM + Regiones
 router.get('/tarifario-logistica', async (_req, res, next) => {
   try {
-    const nodos = await obtenerNodosDespachoActivos(db);
+    const nodosRaw = await obtenerNodosDespachoActivos(db);
+    const nodosDespacho = (Array.isArray(nodosRaw) ? nodosRaw : []).map((n) => ({
+      id: limpiarTextoLibrePublico(n.id || ''),
+      nombre: limpiarTextoLibrePublico(n.nombre || ''),
+      direccion: limpiarTextoLibrePublico(n.direccion || ''),
+      comuna: limpiarTextoLibrePublico(n.comuna || ''),
+      region: limpiarTextoLibrePublico(n.region || ''),
+      esPrincipal: Boolean(n.esPrincipal),
+      permiteRetiroTienda: Boolean(n.permiteRetiroTienda),
+      permiteDeliveryExpress: Boolean(n.permiteDeliveryExpress),
+    }));
+    const macrozonasPublicas = Object.fromEntries(
+      Object.entries(MACROZONAS_REGIONES || {}).map(([key, mz]) => [
+        key,
+        {
+          codigo: mz.codigo,
+          nombre: limpiarTextoLibrePublico(mz.nombre || ''),
+          courierReferencia: limpiarTextoLibrePublico(mz.courierReferencia || ''),
+          tiempoEstimado: limpiarTextoLibrePublico(mz.tiempoEstimado || ''),
+          preciosPorTalla: mz.preciosPorTalla,
+        },
+      ])
+    );
     res.json({
       success: true,
       data: {
-        nodosDespacho: nodos,
+        nodosDespacho,
         tallasLogisticas: TALLAS_LOGISTICAS,
         tarifasRmAnillos: TARIFAS_RM_ANILLOS,
-        macrozonasRegiones: MACROZONAS_REGIONES,
+        macrozonasRegiones: macrozonasPublicas,
       },
     });
   } catch (error) {
@@ -446,9 +503,23 @@ router.post('/cotizar-despacho', async (req, res, next) => {
       nodosActivos,
       modalidad,
     });
+    const dataSanitizada = {
+      ...cotizacion,
+      tituloTarifa: limpiarTextoLibrePublico(cotizacion.tituloTarifa || ''),
+      tiempoEstimado: limpiarTextoLibrePublico(cotizacion.tiempoEstimado || ''),
+      explicacionCliente: limpiarTextoLibrePublico(cotizacion.explicacionCliente || ''),
+      nodoOrigen: cotizacion.nodoOrigen
+        ? {
+            id: limpiarTextoLibrePublico(cotizacion.nodoOrigen.id || ''),
+            nombre: limpiarTextoLibrePublico(cotizacion.nodoOrigen.nombre || ''),
+            direccion: limpiarTextoLibrePublico(cotizacion.nodoOrigen.direccion || ''),
+            comuna: limpiarTextoLibrePublico(cotizacion.nodoOrigen.comuna || ''),
+          }
+        : null,
+    };
     res.json({
       success: true,
-      data: cotizacion,
+      data: dataSanitizada,
     });
   } catch (error) {
     next(error);
